@@ -1,0 +1,24 @@
+"""Paths and settings. Everything stays on this machine."""
+import json
+import os
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+DATA = Path(os.environ.get("LABUKDB_LAB_DATA", ROOT / "data"))  # made on first run; never committed
+UI = ROOT / "frontend" / "dist"
+LABUKDB = Path(os.environ.get("LABUKDB_LAB_SERVER", ROOT / "server" / "target"))  # built by Maven from server/pom.xml
+
+
+def _settings():
+    """lab.json, your own paths. Not committed; lab.example.json shows the format."""
+    try:
+        return json.loads((ROOT / "lab.json").read_text("utf8"))
+    except FileNotFoundError:
+        return {}
+
+
+# A folder of Delta tables to read, such as labuk-library's data/lake. Read-only: the Lab never writes there.
+_library = os.environ.get("LABUKDB_LAB_LIBRARY") or _settings().get("library")
+LIBRARY = (ROOT / _library).resolve() if _library else None
+
+DATA.mkdir(parents=True, exist_ok=True)

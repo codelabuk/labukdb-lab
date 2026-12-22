@@ -1,0 +1,8 @@
+data/
+server/target/
+backend/.venv/
+__pycache__/
+frontend/node_modules/
+frontend/dist/
+lab.json
+.idea/

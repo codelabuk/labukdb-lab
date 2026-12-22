@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>com.labuk</groupId>
+  <artifactId>labukdb-lab-server</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+
+  <properties>
+    <labukdb.version>0.1.0-SNAPSHOT</labukdb.version>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+
+  <!-- Use the same library versions labukDB is built and tested with. -->
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>com.labuk</groupId>
+        <artifactId>labukdb-parent</artifactId>
+        <version>${labukdb.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
+  <!-- labukdb-flight, not labukdb-server-app: the latter adds the 2 GB AWS SDK, which a local table never uses. -->
+  <dependencies>
+    <dependency>
+      <groupId>com.labuk</groupId>
+      <artifactId>labukdb-flight</artifactId>
+      <version>${labukdb.version}</version>
+    </dependency>
+    <!-- The SQL layer. Its cloud storage connectors are left out: the tables here are local. -->
+    <dependency>
+      <groupId>com.labuk</groupId>
+      <artifactId>labukdb-cli</artifactId>
+      <version>${labukdb.version}</version>
+      <exclusions>
+        <exclusion><groupId>org.apache.hadoop</groupId><artifactId>hadoop-aws</artifactId></exclusion>
+        <exclusion><groupId>org.apache.hadoop</groupId><artifactId>hadoop-azure</artifactId></exclusion>
+      </exclusions>
+    </dependency>
+    <!-- labukDB's parent marks the SQL parser optional, so it has to be asked for. -->
+    <dependency>
+      <groupId>com.github.jsqlparser</groupId>
+      <artifactId>jsqlparser</artifactId>
+      <optional>false</optional>
+    </dependency>
+    <!-- Lets Watch.java see labukDB's operators run without changing labukDB. -->
+    <dependency>
+      <groupId>net.bytebuddy</groupId>
+      <artifactId>byte-buddy</artifactId>
+      <version>1.17.7</version>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.13.0</version>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <version>3.4.2</version>
+        <configuration>
+          <finalName>labuk-watch</finalName>
+          <archive><manifestEntries><Premain-Class>Watch</Premain-Class></manifestEntries></archive>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-dependency-plugin</artifactId>
+        <version>3.8.1</version>
+        <executions>
+          <execution>
+            <phase>package</phase>
+            <goals><goal>copy-dependencies</goal></goals>
+            <configuration>
+              <includeScope>runtime</includeScope>
+              <outputDirectory>${project.build.directory}/lib</outputDirectory>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>
