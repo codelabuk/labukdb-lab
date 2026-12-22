@@ -10,15 +10,6 @@ DuckDB and SQLite and shows where labukDB is wrong, slow or missing a feature.
 
 It started as a tab in [labuk-library](https://github.com/codelabuk/labuk-library), my study app.
 
-## Status
-
-| Step | |
-|---|---|
-| 1. Copy the Lab out of labuk-library without changing what it does | Done |
-| 2. The sample checks give the same results as the old tab | Done: the same 83 results, row for row |
-| 3. Read labuk-library's Delta tables from a configured path, read-only; bring back the benchmark | Done: the same answers as the old tab on all seven tables |
-| 4. Remove the Lab tab from labuk-library | Done |
-
 ## Your tables
 
 The Lab reads any folder of Delta tables, read-only: every subfolder with a `_delta_log` becomes a table you can query, under its folder
