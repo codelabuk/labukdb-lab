@@ -59,8 +59,13 @@ export function useJob(done) {
 export const when = (s) => new Date(s * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
 export const ms = (x) => x == null ? '–' : `${x < 10 ? x.toFixed(1) : num(Math.round(x))} ms`
 
-// An error is safer than a wrong answer that nobody notices, so the two are kept apart.
-export const isWrong = (x) => /^Different|^Arrow memory/.test(x.what || '')
+// An error is safer than a wrong answer that nobody notices, so the two are kept apart. A crash is in between: labukDB neither
+// answered nor said clearly that it cannot. The server sends `kind`; older check runs do not have it, so it is worked out the same way.
+const REFUSED = /^(IllegalArgumentException|UnsupportedOperationException)\b/
+export const kindOf = (x) => x.kind || (/^Different|^Arrow memory/.test(x.what || '') ? 'wrong'
+  : (/^[\w.$]*(Exception|Error)\b/.test(x.what || '') && !REFUSED.test(x.what)) || /^No answer within/.test(x.what || '') ? 'crash' : 'unsupported')
+export const isWrong = (x) => kindOf(x) === 'wrong'
+export const isCrash = (x) => kindOf(x) === 'crash'
 
 export const copy = (text) => navigator.clipboard?.writeText(text)
 

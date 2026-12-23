@@ -5,8 +5,8 @@ DuckDB and SQLite and shows where labukDB is wrong, slow or missing a feature.
 
 - **Query** labukDB alone, or compare all three engines' answers.
 - **Show how it runs:** a graph of the steps labukDB took, with time, rows, files and memory for each, next to DuckDB's plan.
-- **Harder SQL:** 83 queries on small sample tables that never change. An issue goes away only when labukDB answers correctly.
-- **Issues:** every failure the Lab has seen, split into wrong answers and missing features, plus problems written down by hand.
+- **Harder SQL:** 85 queries on small sample tables that never change. An issue goes away only when labukDB answers correctly.
+- **Issues:** every failure the Lab has seen, split into wrong answers, crashes and missing features, plus problems written down by hand.
 
 It started as a tab in [labuk-library](https://github.com/codelabuk/labuk-library), my study app.
 

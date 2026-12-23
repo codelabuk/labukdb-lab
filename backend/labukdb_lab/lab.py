@@ -87,6 +87,7 @@ CHECKS = [
     ("Join on null keys", "", "SELECT a.slug, b.slug AS other FROM mastery a JOIN mastery b ON a.score = b.score"),
     ("Join with WHERE", "", "SELECT c.slug, m.answers FROM concepts c JOIN mastery m ON c.slug = m.slug WHERE m.answers > 1 AND c.pages > 20"),
     ("Non-equal join", "", "SELECT a.slug, b.slug AS other FROM concepts a JOIN concepts b ON a.grp = b.grp AND a.pages < b.pages"),
+    ("Column alias in a join", "", "SELECT c.slug AS s, m.answers AS a FROM concepts c JOIN mastery m ON c.slug = m.slug"),
     ("USING", "", "SELECT c.name, m.answers FROM concepts c JOIN mastery m USING (slug)"),
     ("IN subquery", "", "SELECT slug FROM concepts WHERE slug IN (SELECT slug FROM card_topics)"),
     ("NOT IN subquery", "", "SELECT slug FROM concepts WHERE slug NOT IN (SELECT slug FROM card_topics)"),
@@ -94,6 +95,7 @@ CHECKS = [
     ("Scalar subquery", "", "SELECT slug FROM concepts WHERE pages > (SELECT AVG(pages) FROM concepts)"),
     ("Subquery in FROM", "", "SELECT grp, n FROM (SELECT grp, COUNT(slug) AS n FROM concepts GROUP BY grp) AS x WHERE n > 1"),
     ("UNION ALL", "", "SELECT slug FROM card_topics UNION ALL SELECT slug FROM card_topics"),
+    ("DISTINCT in a UNION branch", "", "SELECT DISTINCT grp FROM concepts UNION ALL SELECT grp FROM concepts"),
     ("INTERSECT", "", "SELECT slug FROM concepts INTERSECT SELECT slug FROM card_topics"),
     ("EXCEPT", "", "SELECT slug FROM concepts EXCEPT SELECT slug FROM card_topics"),
     ("RANK ties", "", "SELECT ref, RANK() OVER (ORDER BY value) AS r FROM learning_events WHERE kind = 'quiz_answer'"),
@@ -141,7 +143,24 @@ KNOWN = [
     ("The standard server listens on every network interface", "This app starts its own server on 127.0.0.1 instead."),
     ("A sort without LIMIT loads everything into memory", "Read in SpillableSortExecutor.java, not reproduced."),
     ("Spilling is decided by the number of files, not their size", "Read in the code, not reproduced."),
+    ("There is no EXPLAIN ANALYZE", "labukDB cannot say how it ran a query, so this Lab watches it with a Java agent (Watch.java) to draw the steps."),
+    ("The startup scripts print \"Unknown module: org.apache.arrow.memory.core\"", "bin/labukdb, bin/labukdb.bat and docs/USAGE.md pass --add-opens=java.base/java.nio=org.apache.arrow.memory.core,ALL-UNNAMED. "
+     "With -jar, Arrow is on the classpath and that module does not exist; ALL-UNNAMED alone is enough. Harmless, but noisy."),
 ]
+
+# Plain functions, so an error that calls one of them an aggregate is wrong.
+SCALAR = {"UPPER", "LOWER", "SUBSTR", "SUBSTRING", "ROUND", "COALESCE", "ABS", "LENGTH", "TRIM", "CONCAT", "CAST", "NULLIF", "REPLACE"}
+# labukDB refuses SQL it does not support with these. Any other exception is a crash: it should have answered, or said no clearly.
+REFUSED = ("IllegalArgumentException", "UnsupportedOperationException")
+
+
+def kind(what):
+    """How bad a failure is: "wrong" (an answer that is silently wrong), "crash" or "unsupported"."""
+    if re.match(r"Different|Arrow memory", what):
+        return "wrong"
+    if re.match(r"[\w.$]*(Exception|Error)\b", what) and not what.startswith(REFUSED) or what.startswith("No answer within"):
+        return "crash"
+    return "unsupported"
 
 
 # ---------- tables
@@ -366,7 +385,14 @@ def judge(sql, got):
     equal = {e: items is not None and lake.same(items, other, ordered) for e, other in others.items()}
     if any(equal.values()):
         return "", equal
-    return trouble or f"Different answers: {len(items)} rows from labukDB, " + ", ".join(f"{len(o)} from {NAMES[e]}" for e, o in others.items()), equal
+    if trouble:
+        return trouble, equal
+    # The same values under other column names, such as an alias that was ignored, is a different fault from wrong rows.
+    values = lambda r: [dict(zip(range(len(x)), x.values())) for x in r]
+    named = next((e for e, o in others.items() if items and o and list(items[0]) != list(o[0]) and lake.same(values(items), values(o), ordered)), None)
+    if named:
+        return f"Different column names, same values: labukDB says {', '.join(items[0])} where {NAMES[named]} says {', '.join(others[named][0])}", equal
+    return f"Different answers: {len(items)} rows from labukDB, " + ", ".join(f"{len(o)} from {NAMES[e]}" for e, o in others.items()), equal
 
 
 def trace(sql):
@@ -410,7 +436,7 @@ def look():
         duck = None
     with connect() as con:
         runs = {s: [r | {"results": json.loads(r["results"])} for r in rows(con, "select at, build, results from lab_runs where size=? order by at desc limit 2", s)] for s in SIZES}
-        issues = rows(con, "select * from engine_issues order by last desc")
+        issues = [x | {"kind": kind(x["what"])} for x in rows(con, "select * from engine_issues order by last desc")]
         past = history(con)
     return {"library": str(LIBRARY) if lake.library() else None, "tables": tables(), "duckdb": duck, "build": build(), "issues": issues, "known": [{"name": n, "what": w} for n, w in KNOWN], "sizes": SIZES, "runs": runs, "checks": checks()} | past
 
@@ -460,9 +486,9 @@ def history(con):
     counts = []
     for r in reversed(runs):
         q = r["questions"]
-        wrong = sum(x["what"].startswith("Different") for x in q if not x["ok"])
-        passed = sum(x["ok"] for x in q)
-        counts.append({"at": r["at"], "build": r["build"], "total": len(q), "passed": passed, "wrong": wrong, "unsupported": len(q) - passed - wrong})
+        kinds = [kind(x["what"]) for x in q if not x["ok"]]
+        passed, wrong, crash = sum(x["ok"] for x in q), kinds.count("wrong"), kinds.count("crash")
+        counts.append({"at": r["at"], "build": r["build"], "total": len(q), "passed": passed, "wrong": wrong, "crash": crash, "unsupported": len(q) - passed - wrong - crash})
     last = runs[0] if runs else None
     # The last run of an earlier build says what this build changed; with only one build, the run before.
     before = next((r for r in runs[1:] if r["build"] != last["build"]), runs[1] if len(runs) > 1 else None) if last else None
@@ -482,8 +508,17 @@ def check():
                 got = {"labukdb": timed(lambda: lake.ask(c, sql)), "duckdb": timed(lambda: duck.ask(sql)), "sqlite": timed(lambda: sqlite_ask(con, sql))}
                 what, _ = judge(sql, got)
                 settle(con, name, sql, what, got)
-                out.append({"name": name, "uses": uses, "sql": sql, "ok": not what, "what": what, "rows": len(expected(got) or []), "ms": got["labukdb"][1]})
+                out.append({"name": name, "uses": uses, "sql": sql, "ok": not what, "what": what, "kind": what and kind(what), "rows": len(expected(got) or []), "ms": got["labukdb"][1]})
             leaked = int(lake.act(c, "memory"))
+            joined = "SELECT c.slug, m.answers FROM sample_concepts c JOIN sample_mastery m ON c.slug = m.slug"
+            names = timed(lambda: lake.header(c, joined))[0] or []
+        settle(con, "Joined columns keep their table name", joined,
+               f"labukDB names the columns {', '.join(names)}; other engines say {', '.join(n.rpartition('.')[2] for n in names)}. This Lab takes the table off itself."
+               if any("." in n for n in names) else "", {"labukdb": (names, 0, ""), "sqlite": (["slug", "answers"], 0, "")})
+        misnamed = sorted({m[1].upper() for q in out for m in [re.search(r"Unsupported aggregate function '(\w+)'", q["what"])] if m and m[1].upper() in SCALAR})
+        settle(con, "Plain functions are called aggregates in errors", "",
+               f"{', '.join(misnamed)} are refused as \"Unsupported aggregate function\", but they are ordinary functions, so the message points the wrong way." if misnamed else "",
+               {"labukdb": (misnamed, 0, ""), "sqlite": ([], 0, "")})
         settle(con, "Memory still held after the queries", "", "Arrow memory was not given back when the queries finished" if leaked else "",
                {"labukdb": ({"bytes": leaked}, 0, ""), "sqlite": ({"bytes": 0}, 0, "")})
         con.execute("insert into check_runs(at, build, leaked, results) values(?,?,?,?)", (time.time(), build(), leaked, json.dumps(out)))

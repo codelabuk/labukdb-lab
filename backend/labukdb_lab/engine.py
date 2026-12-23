@@ -80,8 +80,9 @@ def client():
         catalog()
         out = open(DATA / "labukdb.log", "w", encoding="utf8")
         watch = LABUKDB / "labuk-watch.jar"  # sees labukDB's operators run
+        # Arrow is on the classpath, so it is in the unnamed module: naming org.apache.arrow.memory.core only prints a warning.
         _server = subprocess.Popen(
-            ["java", *([f"-javaagent:{watch}"] if watch.exists() else []), "--add-opens=java.base/java.nio=org.apache.arrow.memory.core,ALL-UNNAMED", "-Xmx512m",
+            ["java", *([f"-javaagent:{watch}"] if watch.exists() else []), "--add-opens=java.base/java.nio=ALL-UNNAMED", "-Xmx512m",
              f"-Duser.home={home}", "-cp", os.pathsep.join([str(LABUKDB / "classes"), str(LABUKDB / "lib" / "*")]),
              "LocalServer", str(PORT)],
             stdin=subprocess.PIPE, stdout=out, stderr=out, cwd=DATA)
@@ -131,6 +132,20 @@ def cell(text):
     return text
 
 
+def plain(names):
+    """Columns of a joined table come back as "t.slug"; every other engine calls that column "slug". The table is taken off only where
+    that leaves the name unique: a self join's "a.slug" and "b.slug" would otherwise become one column, and one value would be lost."""
+    short = [n.rpartition(".")[2] for n in names]
+    return [s if short.count(s) == 1 else n for n, s in zip(names, short)]
+
+
+def header(c, sql):
+    """The column names exactly as labukDB prints them."""
+    lines = act(c, "sql", sql=sql).replace("\r\n", "\n").rstrip("\n").split("\n")
+    at = next((i for i, l in enumerate(lines) if i and re.fullmatch(r"-{3,}", l)), None)
+    return lines[at - 1].split(" | ") if at else []
+
+
 def ask(c, sql, version=None):
     """Run SQL in labukDB. Its command line tool prints a heading, a rule and the rows."""
     body = {"sql": sql} | ({"version": version} if version is not None else {})
@@ -141,8 +156,7 @@ def ask(c, sql, version=None):
         raise Trouble("The answer could not be read: " + " ".join(lines)[:300])
     if at is None:
         return []
-    # Columns of a joined table come back as "t.slug"; every other engine calls that column "slug".
-    names, out = [n.rpartition(".")[2] for n in lines[at - 1].split(" | ")], []
+    names, out = plain(lines[at - 1].split(" | ")), []
     for l in lines[at + 1:at + 1 + int(count[1])]:
         cells = l.split(" | ")
         if len(cells) != len(names):

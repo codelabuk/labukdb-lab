@@ -1,4 +1,4 @@
-import { Head, isWrong, num, plural, when } from './lib'
+import { Head, isCrash, isWrong, num, plural, when } from './lib'
 
 const median = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2 }
 
@@ -25,9 +25,10 @@ export function Overview({ d, size, go, open, all, checking, checkFail, bench })
   const fix = [
     ...failing.filter(isWrong).map(x => ({ tag: 'Wrong', tone: 'bad', name: x.name, why: x.what, sql: x.sql })),
     ...(last ? mine.map(x => ({ tag: 'Wrong', tone: 'bad', name: x.sql, why: x.what, sql: x.sql })) : []),
+    ...failing.filter(isCrash).map(x => ({ tag: 'Crash', tone: 'warn', name: x.name, why: x.what, sql: x.sql })),
     ...d.known.map(x => ({ tag: 'Known', tone: 'warn', name: x.name, why: x.what })),
   ]
-  const unsupported = last?.questions.filter(q => !q.ok && !isWrong(q)) || []
+  const unsupported = last?.questions.filter(q => !q.ok && !isWrong(q) && !isCrash(q)) || []
 
   return <>
     <Head title="Overview" sub="Is this build better than the last one?">
@@ -38,7 +39,7 @@ export function Overview({ d, size, go, open, all, checking, checkFail, bench })
       <Kpi label="Checks passing" value={now ? now.passed : '–'} of={now?.total ?? d.checks.length}
         note={!now ? 'Not run yet' : d.previous_check ? `${fixed.length} fixed, ${broke.length} broken since ${when(d.previous_check.at)}` : 'First recorded run'} tone={broke.length ? 'is-wrong' : fixed.length ? 'is-right' : 'meta'} />
       <Kpi label="Wrong answers" value={now ? now.wrong : '–'} note="Silent errors: fix these first" tone={now?.wrong ? 'is-wrong' : 'meta'} />
-      <Kpi label="Not supported" value={now ? now.unsupported : '–'} note="Fails loudly, so safer" tone="meta" />
+      <Kpi label="Not supported" value={now ? now.unsupported : '–'} note={now?.crash ? `Fails loudly, safer. ${plural(now.crash, 'crash', 'crashes')} as well` : 'Fails loudly, so safer'} tone={now?.crash ? 'is-warn' : 'meta'} />
       <Kpi label="Time against DuckDB" value={speed ? `${speed.x.toFixed(1)}×` : '–'} note={speed ? `median of ${plural(speed.n, 'benchmark query', 'benchmark queries')}` : 'No benchmark run yet'} tone={speed && speed.x > 1 ? 'is-warn' : 'meta'} />
       <Kpi label="Memory left behind" value={last ? (last.leaked ? `${num(last.leaked)} B` : '0 B') : '–'} note={!last ? 'Not run yet' : last.leaked ? 'Not given back' : 'All Arrow buffers returned'} tone={last?.leaked ? 'is-wrong' : 'meta'} />
     </div>

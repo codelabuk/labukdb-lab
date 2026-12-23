@@ -273,3 +273,5 @@ td.cell-diff { background: var(--chg-cell); font-weight: 600 }
 .grid .num { text-align: right }
 .grid th.cell-diff { color: var(--ink) }
 .grid thead th.cell-diff { background: var(--chg-cell) }
+.t-c { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn) }
+.tiles button.t-c { color: var(--warn) }
