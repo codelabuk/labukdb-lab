@@ -13,10 +13,11 @@ import uuid
 from contextlib import closing
 from decimal import Decimal
 
-from . import flow
+from . import flow, fuzz as fuzzer, suite
 from . import engine as lake
 from .config import DATA, LABUKDB, LIBRARY
 from .store import connect, rows
+from .suite import kind
 
 HOME = DATA / "lab"
 COPY = HOME / "lab.db"  # SQLite's copy of the sample and benchmark tables
@@ -26,100 +27,7 @@ NAMES = {"labukdb": "labukDB", "duckdb": "DuckDB", "sqlite": "SQLite"}
 MEMORY = "512MB"  # the same limit labukDB is started with
 BIG = [("id", "long"), ("slug", "string"), ("book_id", "long"), ("page", "long"), ("score", "double")]
 
-# name, the parts of labukDB it uses, SQL. Table names get "sample_" in front.
-CHECKS = [
-    ("Days you read, without repeats", "SELECT DISTINCT", "SELECT DISTINCT day FROM reading_log"),
-    ("Number of different books read", "COUNT(DISTINCT)", "SELECT COUNT(DISTINCT book_id) AS books FROM reading_log"),
-    ("Concepts with a low average", "HAVING after a join", """SELECT t.slug, AVG(e.value) AS score FROM learning_events e JOIN card_topics t ON e.ref = t.card_id
-        GROUP BY t.slug HAVING AVG(e.value) < 0.6"""),
-    ("Subjects with many concepts", "HAVING", "SELECT grp, COUNT(slug) AS n FROM concepts GROUP BY grp HAVING COUNT(slug) > 3"),
-    ("Only the latest answer", "window in a derived table", """SELECT ref, value FROM (SELECT ref, value, ROW_NUMBER() OVER (PARTITION BY ref ORDER BY event_id DESC) AS nth
-        FROM learning_events WHERE kind = 'quiz_answer') AS x WHERE nth = 1"""),
-    ("Different pages per concept", "DISTINCT in a derived table", """SELECT slug, COUNT(page) AS pages FROM (SELECT DISTINCT p.slug, p.book_id, p.page FROM reading_log r
-        JOIN page_concepts p ON r.book_id = p.book_id AND r.page = p.page) AS x GROUP BY slug"""),
-    ("Concepts you read about", "DISTINCT over a join", "SELECT DISTINCT p.slug FROM reading_log r JOIN page_concepts p ON r.book_id = p.book_id AND r.page = p.page"),
-    ("Weak or fine", "CASE", "SELECT slug, CASE WHEN score < 0.6 THEN 'weak' ELSE 'fine' END AS state FROM mastery WHERE answers > 0"),
-    ("Change from the day before", "LAG", "SELECT day, pages, LAG(pages) OVER (ORDER BY day) AS earlier FROM daily"),
-    ("Counting no rows", "COUNT of nothing", "SELECT COUNT(event_id) AS n FROM learning_events WHERE event_id < 0"),
-    ("Concepts without a question", "LEFT JOIN, IS NULL", "SELECT c.slug FROM concepts c LEFT JOIN card_topics t ON t.slug = c.slug WHERE t.card_id IS NULL"),
-    ("Nothing to leave out", "NOT EXISTS, no matches inside", """SELECT c.slug FROM concepts c
-        WHERE NOT EXISTS (SELECT m.slug FROM mastery m WHERE m.slug = c.slug AND m.touched = 5)"""),
-    ("Short column names in a join", "names without a table", "SELECT grp, answers FROM concepts c JOIN mastery m ON c.slug = m.slug"),
-    ("Every column", "SELECT *", "SELECT * FROM concepts"),
-    ("Counting every row", "COUNT(*)", "SELECT COUNT(*) AS n FROM page_concepts"),
-    ("Names that start with a word", "LIKE", "SELECT slug FROM concepts WHERE name LIKE 'Concept 1%'"),
-    ("Not one of these subjects", "NOT IN", "SELECT slug FROM concepts WHERE grp NOT IN ('Spark', 'Kafka')"),
-    ("Read or asked about", "UNION", "SELECT slug FROM mastery WHERE pages_read > 0 UNION SELECT slug FROM card_topics"),
-    ("Concepts that share pages", "self join", """SELECT a.slug, COUNT(b.row_key) AS shared FROM page_concepts a JOIN page_concepts b ON a.book_id = b.book_id AND a.page = b.page
-        WHERE a.slug = 'concept-1' GROUP BY a.slug"""),
-    ("Most read books", "ORDER BY a count", "SELECT book_id, COUNT(page) AS pages FROM reading_log GROUP BY book_id ORDER BY pages DESC, book_id LIMIT 5"),
-    ("Named steps", "WITH", "WITH busy AS (SELECT day, pages FROM daily WHERE pages > 1) SELECT day FROM busy"),
-    # one SQL feature each
-    ("Scalar arithmetic", "", "SELECT slug, pages * 2 + 1 AS x FROM concepts"),
-    ("Column alias in order", "", "SELECT grp, SUM(pages) AS p FROM concepts GROUP BY grp ORDER BY p DESC, grp"),
-    ("IS NULL", "", "SELECT slug FROM mastery WHERE score IS NULL"),
-    ("IS NOT NULL", "", "SELECT slug FROM mastery WHERE score IS NOT NULL"),
-    ("IN list", "", "SELECT slug FROM concepts WHERE grp IN ('Spark','Kafka')"),
-    ("BETWEEN", "", "SELECT slug FROM concepts WHERE pages BETWEEN 20 AND 60"),
-    ("OR", "", "SELECT slug FROM concepts WHERE grp = 'Spark' OR pages > 90"),
-    ("Nested AND OR", "", "SELECT slug FROM concepts WHERE (grp = 'Spark' OR grp = 'Kafka') AND pages > 20"),
-    ("Not equal", "", "SELECT slug FROM concepts WHERE grp <> 'Spark'"),
-    ("NOT", "", "SELECT slug FROM concepts WHERE NOT grp = 'Spark'"),
-    ("NOT LIKE", "", "SELECT slug FROM concepts WHERE name NOT LIKE 'Concept 1%'"),
-    ("Column to column", "", "SELECT slug FROM mastery WHERE pages_read < answers"),
-    ("No WHERE match", "", "SELECT slug FROM concepts WHERE pages > 99999"),
-    ("SUM of nothing", "", "SELECT SUM(pages) AS s FROM concepts WHERE pages > 99999"),
-    ("MIN MAX text", "", "SELECT MIN(slug) AS a, MAX(slug) AS b FROM concepts"),
-    ("AVG skips null", "", "SELECT AVG(score) AS a, COUNT(score) AS n FROM mastery"),
-    ("SUM DISTINCT", "", "SELECT SUM(DISTINCT book_id) AS s FROM reading_log"),
-    ("Sum of expression", "", "SELECT SUM(pages * 2) AS s FROM concepts"),
-    ("Group by two", "", "SELECT book_id, page, COUNT(row_key) AS n FROM reading_log GROUP BY book_id, page"),
-    ("Group by null key", "", "SELECT score, COUNT(slug) AS n FROM mastery GROUP BY score"),
-    ("Order by null", "", "SELECT slug, score FROM mastery ORDER BY score, slug"),
-    ("OFFSET", "", "SELECT slug FROM concepts ORDER BY slug LIMIT 3 OFFSET 2"),
-    ("Order by position", "", "SELECT slug, pages FROM concepts ORDER BY 2 DESC"),
-    ("Order by hidden column", "", "SELECT slug FROM concepts ORDER BY pages DESC"),
-    ("LEFT JOIN", "", "SELECT c.slug, t.card_id FROM concepts c LEFT JOIN card_topics t ON t.slug = c.slug"),
-    ("RIGHT JOIN", "", "SELECT c.slug, t.card_id FROM card_topics t RIGHT JOIN concepts c ON t.slug = c.slug"),
-    ("FULL JOIN", "", "SELECT c.slug, t.card_id FROM concepts c FULL JOIN card_topics t ON t.slug = c.slug"),
-    ("CROSS JOIN", "", "SELECT c.slug, d.day FROM concepts c CROSS JOIN daily d"),
-    ("Three table join", "", "SELECT c.grp, t.card_id, m.answers FROM concepts c JOIN card_topics t ON t.slug = c.slug JOIN mastery m ON m.slug = c.slug"),
-    ("Join on null keys", "", "SELECT a.slug, b.slug AS other FROM mastery a JOIN mastery b ON a.score = b.score"),
-    ("Join with WHERE", "", "SELECT c.slug, m.answers FROM concepts c JOIN mastery m ON c.slug = m.slug WHERE m.answers > 1 AND c.pages > 20"),
-    ("Non-equal join", "", "SELECT a.slug, b.slug AS other FROM concepts a JOIN concepts b ON a.grp = b.grp AND a.pages < b.pages"),
-    ("Column alias in a join", "", "SELECT c.slug AS s, m.answers AS a FROM concepts c JOIN mastery m ON c.slug = m.slug"),
-    ("USING", "", "SELECT c.name, m.answers FROM concepts c JOIN mastery m USING (slug)"),
-    ("IN subquery", "", "SELECT slug FROM concepts WHERE slug IN (SELECT slug FROM card_topics)"),
-    ("NOT IN subquery", "", "SELECT slug FROM concepts WHERE slug NOT IN (SELECT slug FROM card_topics)"),
-    ("EXISTS", "", "SELECT c.slug FROM concepts c WHERE EXISTS (SELECT t.slug FROM card_topics t WHERE t.slug = c.slug)"),
-    ("Scalar subquery", "", "SELECT slug FROM concepts WHERE pages > (SELECT AVG(pages) FROM concepts)"),
-    ("Subquery in FROM", "", "SELECT grp, n FROM (SELECT grp, COUNT(slug) AS n FROM concepts GROUP BY grp) AS x WHERE n > 1"),
-    ("UNION ALL", "", "SELECT slug FROM card_topics UNION ALL SELECT slug FROM card_topics"),
-    ("DISTINCT in a UNION branch", "", "SELECT DISTINCT grp FROM concepts UNION ALL SELECT grp FROM concepts"),
-    ("INTERSECT", "", "SELECT slug FROM concepts INTERSECT SELECT slug FROM card_topics"),
-    ("EXCEPT", "", "SELECT slug FROM concepts EXCEPT SELECT slug FROM card_topics"),
-    ("RANK ties", "", "SELECT ref, RANK() OVER (ORDER BY value) AS r FROM learning_events WHERE kind = 'quiz_answer'"),
-    ("Running sum", "", "SELECT day, SUM(pages) OVER (ORDER BY day) AS t FROM daily"),
-    ("Moving window", "", "SELECT day, SUM(pages) OVER (ORDER BY day ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS t FROM daily"),
-    ("LEAD", "", "SELECT day, LEAD(pages) OVER (ORDER BY day) AS t FROM daily"),
-    ("NTILE", "", "SELECT slug, NTILE(3) OVER (ORDER BY slug) AS t FROM concepts"),
-    ("Window over group", "", "SELECT grp, SUM(pages) AS p, RANK() OVER (ORDER BY SUM(pages) DESC) AS r FROM concepts GROUP BY grp"),
-    ("ROLLUP", "", "SELECT grp, COUNT(slug) AS n FROM concepts GROUP BY ROLLUP(grp)"),
-    ("UPPER", "", "SELECT UPPER(slug) AS u FROM concepts"),
-    ("Concat", "", "SELECT slug || '-x' AS u FROM concepts"),
-    ("COALESCE", "", "SELECT slug, COALESCE(score, 0) AS s FROM mastery"),
-    ("CAST", "", "SELECT CAST(pages AS DOUBLE) AS s FROM concepts"),
-    ("ROUND", "", "SELECT slug, ROUND(score, 1) AS s FROM mastery"),
-    ("SUBSTR", "", "SELECT SUBSTR(day, 1, 7) AS m FROM daily"),
-    ("Integer divide", "", "SELECT slug, pages / 4 AS q FROM concepts"),
-    ("Modulo", "", "SELECT slug, pages % 3 AS q FROM concepts"),
-    ("Constant", "", "SELECT 1 AS one FROM daily"),
-    ("Text with a quote", "", "SELECT slug FROM concepts WHERE grp = 'it''s'"),
-    ("Ampersand text", "", "SELECT slug FROM concepts WHERE grp = 'R & D'"),
-    ("LIMIT 0 after ORDER BY", "", "SELECT slug, pages FROM concepts ORDER BY pages LIMIT 0"),
-    ("Negative number", "", "SELECT slug FROM concepts WHERE pages > -1"),
-    ("LIMIT 0", "", "SELECT slug FROM concepts LIMIT 0"),
-]
+# The SQL tests are not here: they are files in tests/sql, with their answers (see suite.py and docs/TESTING.md).
 
 # name, the part of an engine it measures, SQL
 BENCH = [
@@ -135,7 +43,6 @@ BENCH = [
 # Not visible to a query, so written down by hand. Take a line out once it is fixed.
 KNOWN = [
     ("Large queries run out of memory once the decoded batch cache is full", "DecodedBatchCache keeps up to 256 MB counted by getBufferSize, but Arrow reserves more than that, and the process has 512 MB. With a full cache a join of a million rows failed 6 times out of 6; with an empty one, never."),
-    ("A join reads every column of both tables", "PushProjectIntoScan stops at a join, so columns the query never uses are decoded and copied."),
     ("ORDER BY with a small LIMIT sorts every row", "SortLimitOperator sorts all rows and then keeps a few. Keeping only the best few while reading would avoid it."),
     ("SQL is not offered over Flight", "Only the command line tool runs SQL, so other programs have to read its printed text."),
     ("The SQL parser is an optional dependency", "A project that adds labukDB gets NoClassDefFoundError until it adds jsqlparser itself."),
@@ -143,24 +50,12 @@ KNOWN = [
     ("The standard server listens on every network interface", "This app starts its own server on 127.0.0.1 instead."),
     ("A sort without LIMIT loads everything into memory", "Read in SpillableSortExecutor.java, not reproduced."),
     ("Spilling is decided by the number of files, not their size", "Read in the code, not reproduced."),
+    ("The decoded batch cache cannot be measured from outside", "The Lab's memory reading shows 0 MB after every benchmark table is decoded, so the cache's size is invisible and the out-of-memory probe cannot tell whether the cache was full."),
     ("There is no EXPLAIN ANALYZE", "labukDB cannot say how it ran a query, so this Lab watches it with a Java agent (Watch.java) to draw the steps."),
     ("The startup scripts print \"Unknown module: org.apache.arrow.memory.core\"", "bin/labukdb, bin/labukdb.bat and docs/USAGE.md pass --add-opens=java.base/java.nio=org.apache.arrow.memory.core,ALL-UNNAMED. "
      "With -jar, Arrow is on the classpath and that module does not exist; ALL-UNNAMED alone is enough. Harmless, but noisy."),
 ]
 
-# Plain functions, so an error that calls one of them an aggregate is wrong.
-SCALAR = {"UPPER", "LOWER", "SUBSTR", "SUBSTRING", "ROUND", "COALESCE", "ABS", "LENGTH", "TRIM", "CONCAT", "CAST", "NULLIF", "REPLACE"}
-# labukDB refuses SQL it does not support with these. Any other exception is a crash: it should have answered, or said no clearly.
-REFUSED = ("IllegalArgumentException", "UnsupportedOperationException")
-
-
-def kind(what):
-    """How bad a failure is: "wrong" (an answer that is silently wrong), "crash" or "unsupported"."""
-    if re.match(r"Different|Arrow memory", what):
-        return "wrong"
-    if re.match(r"[\w.$]*(Exception|Error)\b", what) and not what.startswith(REFUSED) or what.startswith("No answer within"):
-        return "crash"
-    return "unsupported"
 
 
 # ---------- tables
@@ -341,7 +236,7 @@ class Duck:
         stop.start()
         try:
             done = self.con.execute(sql)
-            names = [d[0] for d in done.description]
+            names = self.names = [d[0] for d in done.description]  # kept, as an answer with no rows does not show them
             return [dict(zip(names, (float(v) if isinstance(v, Decimal) else v for v in r))) for r in done.fetchall()]
         finally:
             stop.cancel()
@@ -438,7 +333,17 @@ def look():
         runs = {s: [r | {"results": json.loads(r["results"])} for r in rows(con, "select at, build, results from lab_runs where size=? order by at desc limit 2", s)] for s in SIZES}
         issues = [x | {"kind": kind(x["what"])} for x in rows(con, "select * from engine_issues order by last desc")]
         past = history(con)
-    return {"library": str(LIBRARY) if lake.library() else None, "tables": tables(), "duckdb": duck, "build": build(), "issues": issues, "known": [{"name": n, "what": w} for n, w in KNOWN], "sizes": SIZES, "runs": runs, "checks": checks()} | past
+    return {"library": str(LIBRARY) if lake.library() else None, "tables": tables(), "duckdb": duck, "build": build(), "issues": issues, "known": [{"name": n, "what": w} for n, w in KNOWN], "sizes": SIZES, "runs": runs, "checks": checks(), "baseline": base_info()} | past
+
+
+def base_info():
+    b = suite.baseline()
+    return b and {"at": b["at"], "build": b["build"], "tests": len(b["tests"])}
+
+
+def when_built():
+    b = build()
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(b)) if b else "never"
 
 
 def build():
@@ -475,14 +380,14 @@ def query(sql, compare):
 
 
 def checks():
-    """The harder queries as they are run: on the sample tables."""
-    tables = r"\b(FROM|JOIN) (?=(" + "|".join(lake.TABLES) + r")\b)"
-    return [{"name": n, "uses": u, "sql": flat(re.sub(tables, r"\1 sample_", s))} for n, u, s in CHECKS]
+    """The SQL tests, from tests/sql."""
+    return [{"name": r.name, "uses": r.uses, "sql": r.sql, "file": r.file} for r in suite.records()]
 
 
 def history(con):
     """Past check runs: the latest one in full, the one to compare it with, and a count for each."""
-    runs = [dict(r, questions=json.loads(r.pop("results"))) for r in rows(con, "select at, build, leaked, results from check_runs order by at desc limit 20")]
+    runs = [dict(r, questions=json.loads(r.pop("results")), probes=json.loads(r.pop("probes") or "[]"), gate=json.loads(r.pop("gate") or "null"))
+            for r in rows(con, "select at, build, leaked, results, probes, gate from check_runs order by at desc limit 20")]
     counts = []
     for r in reversed(runs):
         q = r["questions"]
@@ -495,34 +400,44 @@ def history(con):
     return {"last_check": last, "previous_check": before, "check_runs": counts}
 
 
-def check():
-    """The harder queries on the sample tables. An issue goes away only when labukDB answers the query correctly."""
+def check(heavy=False, say=lambda text: None):
+    """The SQL tests and the probes on labukDB, judged against the baseline. The web page and `python -m labukdb_lab.test` both run this."""
+    ready()
+    with lake._lock:
+        c = lake.client()
+        results = suite.run_tests(c, say=say)
+        leaked = int(lake.act(c, "memory"))
+        probes = suite.run_probes(c, results, heavy, say)
+    verdict = suite.gate(results, probes)
+    with connect() as con:
+        for x in results:
+            settle(con, x["name"], x["sql"], x["what"], {"labukdb": (x["got"], 0, ""), "sqlite": (x["expected"], 0, "")})
+        for p in probes:
+            if p["ok"] is not None:
+                settle(con, p["name"], "", "" if p["ok"] else p["what"], {"labukdb": (p["what"], 0, ""), "sqlite": ("", 0, "")})
+        con.execute("delete from engine_issues where name='Memory still held after the queries'")  # the probe's old name
+        out = [{k: v for k, v in x.items() if k not in ("got", "expected")} for x in results]
+        con.execute("insert into check_runs(at, build, leaked, results, probes, gate) values(?,?,?,?,?,?)",
+                    (time.time(), build(), leaked, json.dumps(out), json.dumps(probes), json.dumps(verdict)))
+    return {"questions": out, "leaked": leaked, "probes": probes, "gate": verdict, "results": results}
+
+
+def fuzz(count=200, seed=None, say=lambda text: None):
+    """Random queries on the sample tables, compared with DuckDB and SQLite. A finding becomes an issue named after what it uses."""
     ready()
     with connect() as con:
         join_copy(con)
-        out, sqls = [], [x["sql"] for x in checks()]
-        duck = Duck(*sqls)
+        duck = Duck(*fuzz_tables())
         with lake._lock:
             c = lake.client()
-            for (name, uses, _), sql in zip(CHECKS, sqls):
-                got = {"labukdb": timed(lambda: lake.ask(c, sql)), "duckdb": timed(lambda: duck.ask(sql)), "sqlite": timed(lambda: sqlite_ask(con, sql))}
-                what, _ = judge(sql, got)
-                settle(con, name, sql, what, got)
-                out.append({"name": name, "uses": uses, "sql": sql, "ok": not what, "what": what, "kind": what and kind(what), "rows": len(expected(got) or []), "ms": got["labukdb"][1]})
-            leaked = int(lake.act(c, "memory"))
-            joined = "SELECT c.slug, m.answers FROM sample_concepts c JOIN sample_mastery m ON c.slug = m.slug"
-            names = timed(lambda: lake.header(c, joined))[0] or []
-        settle(con, "Joined columns keep their table name", joined,
-               f"labukDB names the columns {', '.join(names)}; other engines say {', '.join(n.rpartition('.')[2] for n in names)}. This Lab takes the table off itself."
-               if any("." in n for n in names) else "", {"labukdb": (names, 0, ""), "sqlite": (["slug", "answers"], 0, "")})
-        misnamed = sorted({m[1].upper() for q in out for m in [re.search(r"Unsupported aggregate function '(\w+)'", q["what"])] if m and m[1].upper() in SCALAR})
-        settle(con, "Plain functions are called aggregates in errors", "",
-               f"{', '.join(misnamed)} are refused as \"Unsupported aggregate function\", but they are ordinary functions, so the message points the wrong way." if misnamed else "",
-               {"labukdb": (misnamed, 0, ""), "sqlite": ([], 0, "")})
-        settle(con, "Memory still held after the queries", "", "Arrow memory was not given back when the queries finished" if leaked else "",
-               {"labukdb": ({"bytes": leaked}, 0, ""), "sqlite": ({"bytes": 0}, 0, "")})
-        con.execute("insert into check_runs(at, build, leaked, results) values(?,?,?,?)", (time.time(), build(), leaked, json.dumps(out)))
-    return {"questions": out, "leaked": leaked}
+            found = fuzzer.run(c, duck, con, sqlite_ask, count, seed, say)
+        for f in found["findings"]:
+            lake.note(con, f"Fuzzing: {', '.join(f['features'])}", f["sql"], f["what"], f["got"] or [], f["expected"] or [])
+    return found
+
+
+def fuzz_tables():
+    return [f"select * from sample_{n}" for n in lake.TABLES]
 
 
 def settle(con, name, sql, what, got):

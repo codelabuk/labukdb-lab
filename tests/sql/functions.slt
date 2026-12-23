@@ -1,0 +1,169 @@
+# labukDB Lab tests: functions. Run on the sample_ tables, which never change. See docs/TESTING.md.
+
+# name: Weak or fine
+# uses: CASE
+# columns: slug|state
+query TT rowsort
+SELECT slug, CASE WHEN score < 0.6 THEN 'weak' ELSE 'fine' END AS state FROM sample_mastery WHERE answers > 0
+----
+concept-2	weak
+concept-3	weak
+concept-4	weak
+concept-6	weak
+concept-7	weak
+concept-8	weak
+concept-10	fine
+concept-11	fine
+concept-12	fine
+
+# name: UPPER
+# columns: u
+query T rowsort
+SELECT UPPER(slug) AS u FROM sample_concepts
+----
+CONCEPT-1
+CONCEPT-2
+CONCEPT-3
+CONCEPT-4
+CONCEPT-5
+CONCEPT-6
+CONCEPT-7
+CONCEPT-8
+CONCEPT-9
+CONCEPT-10
+CONCEPT-11
+CONCEPT-12
+
+# name: Concat
+# columns: u
+query T rowsort
+SELECT slug || '-x' AS u FROM sample_concepts
+----
+concept-1-x
+concept-2-x
+concept-3-x
+concept-4-x
+concept-5-x
+concept-6-x
+concept-7-x
+concept-8-x
+concept-9-x
+concept-10-x
+concept-11-x
+concept-12-x
+
+# name: COALESCE
+# columns: slug|s
+query TR rowsort
+SELECT slug, COALESCE(score, 0) AS s FROM sample_mastery
+----
+concept-1	0
+concept-2	0.0833333333333
+concept-3	0.166666666667
+concept-4	0.25
+concept-5	0
+concept-6	0.416666666667
+concept-7	0.5
+concept-8	0.583333333333
+concept-9	0
+concept-10	0.75
+concept-11	0.833333333333
+concept-12	0.916666666667
+
+# name: CAST
+# columns: s
+query R rowsort
+SELECT CAST(pages AS DOUBLE) AS s FROM sample_concepts
+----
+0
+10
+20
+30
+40
+50
+60
+70
+80
+90
+100
+110
+
+# name: ROUND
+# columns: slug|s
+query TR rowsort
+SELECT slug, ROUND(score, 1) AS s FROM sample_mastery
+----
+concept-1	NULL
+concept-2	0.1
+concept-3	0.2
+concept-4	0.3
+concept-5	NULL
+concept-6	0.4
+concept-7	0.5
+concept-8	0.6
+concept-9	NULL
+concept-10	0.8
+concept-11	0.8
+concept-12	0.9
+
+# name: SUBSTR
+# columns: m
+query T rowsort
+SELECT SUBSTR(day, 1, 7) AS m FROM sample_daily
+----
+2026-01
+2026-01
+2026-01
+2026-01
+2026-01
+2026-01
+
+# name: Integer divide
+# answers: DuckDB first, then SQLite: the two read this SQL differently and both are accepted
+# columns: slug|q
+query TR rowsort
+SELECT slug, pages / 4 AS q FROM sample_concepts
+----
+concept-1	0
+concept-2	2.5
+concept-3	5
+concept-4	7.5
+concept-5	10
+concept-6	12.5
+concept-7	15
+concept-8	17.5
+concept-9	20
+concept-10	22.5
+concept-11	25
+concept-12	27.5
+---- also
+concept-1	0
+concept-2	2
+concept-3	5
+concept-4	7
+concept-5	10
+concept-6	12
+concept-7	15
+concept-8	17
+concept-9	20
+concept-10	22
+concept-11	25
+concept-12	27
+
+# name: Modulo
+# columns: slug|q
+query TI rowsort
+SELECT slug, pages % 3 AS q FROM sample_concepts
+----
+concept-1	0
+concept-2	1
+concept-3	2
+concept-4	0
+concept-5	1
+concept-6	2
+concept-7	0
+concept-8	1
+concept-9	2
+concept-10	0
+concept-11	1
+concept-12	2

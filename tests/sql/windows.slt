@@ -1,0 +1,114 @@
+# labukDB Lab tests: windows. Run on the sample_ tables, which never change. See docs/TESTING.md.
+
+# name: Change from the day before
+# uses: LAG
+# columns: day|pages|earlier
+query TII rowsort
+SELECT day, pages, LAG(pages) OVER (ORDER BY day) AS earlier FROM sample_daily
+----
+2026-01-01	1	NULL
+2026-01-02	2	1
+2026-01-03	3	2
+2026-01-04	1	3
+2026-01-05	2	1
+2026-01-06	3	2
+
+# name: RANK ties
+# columns: ref|r
+query TI rowsort
+SELECT ref, RANK() OVER (ORDER BY value) AS r FROM sample_learning_events WHERE kind = 'quiz_answer'
+----
+card-4	1
+card-4	1
+card-3	1
+card-5	1
+card-6	1
+card-2	1
+card-2	1
+card-6	1
+card-0	1
+card-1	1
+card-3	11
+card-6	11
+card-5	11
+card-0	11
+card-1	11
+card-4	11
+card-3	11
+card-1	11
+card-6	11
+card-2	11
+card-0	21
+card-3	21
+card-2	21
+card-5	21
+card-2	21
+card-1	21
+card-5	21
+card-0	21
+card-3	21
+card-4	21
+
+# name: Running sum
+# columns: day|t
+query TI rowsort
+SELECT day, SUM(pages) OVER (ORDER BY day) AS t FROM sample_daily
+----
+2026-01-01	1
+2026-01-02	3
+2026-01-03	6
+2026-01-04	7
+2026-01-05	9
+2026-01-06	12
+
+# name: Moving window
+# columns: day|t
+query TI rowsort
+SELECT day, SUM(pages) OVER (ORDER BY day ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS t FROM sample_daily
+----
+2026-01-01	1
+2026-01-02	3
+2026-01-03	5
+2026-01-04	4
+2026-01-05	3
+2026-01-06	5
+
+# name: LEAD
+# columns: day|t
+query TI rowsort
+SELECT day, LEAD(pages) OVER (ORDER BY day) AS t FROM sample_daily
+----
+2026-01-01	2
+2026-01-02	3
+2026-01-03	1
+2026-01-04	2
+2026-01-05	3
+2026-01-06	NULL
+
+# name: NTILE
+# columns: slug|t
+query TI rowsort
+SELECT slug, NTILE(3) OVER (ORDER BY slug) AS t FROM sample_concepts
+----
+concept-1	1
+concept-10	1
+concept-11	1
+concept-12	1
+concept-2	2
+concept-3	2
+concept-4	2
+concept-5	2
+concept-6	3
+concept-7	3
+concept-8	3
+concept-9	3
+
+# name: Window over group
+# columns: grp|p|r
+query TII rowsort
+SELECT grp, SUM(pages) AS p, RANK() OVER (ORDER BY SUM(pages) DESC) AS r FROM sample_concepts GROUP BY grp
+----
+Kafka	260	1
+Python	190	2
+R & D	110	3
+Spark	100	4

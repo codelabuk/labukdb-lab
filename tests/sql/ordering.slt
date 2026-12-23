@@ -1,0 +1,100 @@
+# labukDB Lab tests: ordering. Run on the sample_ tables, which never change. See docs/TESTING.md.
+
+# name: Column alias in order
+# columns: grp|p
+query TI nosort
+SELECT grp, SUM(pages) AS p FROM sample_concepts GROUP BY grp ORDER BY p DESC, grp
+----
+Kafka	260
+Python	190
+R & D	110
+Spark	100
+
+# name: Order by null
+# answers: DuckDB first, then SQLite: the two read this SQL differently and both are accepted
+# columns: slug|score
+query TR nosort
+SELECT slug, score FROM sample_mastery ORDER BY score, slug
+----
+concept-2	0.0833333333333
+concept-3	0.166666666667
+concept-4	0.25
+concept-6	0.416666666667
+concept-7	0.5
+concept-8	0.583333333333
+concept-10	0.75
+concept-11	0.833333333333
+concept-12	0.916666666667
+concept-1	NULL
+concept-5	NULL
+concept-9	NULL
+---- also
+concept-1	NULL
+concept-5	NULL
+concept-9	NULL
+concept-2	0.0833333333333
+concept-3	0.166666666667
+concept-4	0.25
+concept-6	0.416666666667
+concept-7	0.5
+concept-8	0.583333333333
+concept-10	0.75
+concept-11	0.833333333333
+concept-12	0.916666666667
+
+# name: OFFSET
+# columns: slug
+query T nosort
+SELECT slug FROM sample_concepts ORDER BY slug LIMIT 3 OFFSET 2
+----
+concept-11
+concept-12
+concept-2
+
+# name: Order by position
+# columns: slug|pages
+query TI nosort
+SELECT slug, pages FROM sample_concepts ORDER BY 2 DESC
+----
+concept-12	110
+concept-11	100
+concept-10	90
+concept-9	80
+concept-8	70
+concept-7	60
+concept-6	50
+concept-5	40
+concept-4	30
+concept-3	20
+concept-2	10
+concept-1	0
+
+# name: Order by hidden column
+# columns: slug
+query T nosort
+SELECT slug FROM sample_concepts ORDER BY pages DESC
+----
+concept-12
+concept-11
+concept-10
+concept-9
+concept-8
+concept-7
+concept-6
+concept-5
+concept-4
+concept-3
+concept-2
+concept-1
+
+# name: LIMIT 0 after ORDER BY
+# columns: slug|pages
+query TI nosort
+SELECT slug, pages FROM sample_concepts ORDER BY pages LIMIT 0
+----
+
+# name: LIMIT 0
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts LIMIT 0
+----

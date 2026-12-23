@@ -275,3 +275,16 @@ td.cell-diff { background: var(--chg-cell); font-weight: 600 }
 .grid thead th.cell-diff { background: var(--chg-cell) }
 .t-c { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn) }
 .tiles button.t-c { color: var(--warn) }
+.gate { display: flex; gap: 18px; align-items: flex-start; margin-bottom: 16px; border-left: 4px solid var(--good) }
+.gate.no { border-left-color: var(--bad) }
+.gate p, .gate ul { margin: 0 0 6px; font-size: 14px }
+.gate ul { padding-left: 18px; color: var(--bad) }
+.verdict-word { font: 700 22px var(--mono); color: var(--good); padding-top: 2px }
+.gate.no .verdict-word { color: var(--bad) }
+.probes { list-style: none; margin: 0; padding: 0 }
+.probes li { display: grid; gap: 2px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 14px }
+.probes li:last-child { border: 0 }
+.probes small { color: var(--soft); font-size: 13px }
+.cols > .stack-2 { flex: 2 1 320px }
+.field { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--soft) }
+.field input { width: 86px; padding: 6px 8px; border: 1px solid var(--line2); border-radius: var(--r); background: var(--panel); font-family: var(--mono) }

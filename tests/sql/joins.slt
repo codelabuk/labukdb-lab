@@ -1,0 +1,294 @@
+# labukDB Lab tests: joins. Run on the sample_ tables, which never change. See docs/TESTING.md.
+
+# name: Concepts you read about
+# uses: DISTINCT over a join
+# columns: slug
+query T rowsort
+SELECT DISTINCT p.slug FROM sample_reading_log r JOIN sample_page_concepts p ON r.book_id = p.book_id AND r.page = p.page
+----
+concept-2
+concept-5
+concept-4
+concept-9
+concept-11
+concept-3
+concept-7
+concept-1
+concept-6
+
+# name: Concepts without a question
+# uses: LEFT JOIN, IS NULL
+# columns: slug
+query T rowsort
+SELECT c.slug FROM sample_concepts c LEFT JOIN sample_card_topics t ON t.slug = c.slug WHERE t.card_id IS NULL
+----
+concept-6
+concept-7
+concept-8
+concept-9
+concept-10
+concept-11
+concept-12
+
+# name: Short column names in a join
+# uses: names without a table
+# columns: grp|answers
+query TI rowsort
+SELECT grp, answers FROM sample_concepts c JOIN sample_mastery m ON c.slug = m.slug
+----
+Spark	0
+Spark	1
+Spark	2
+Spark	3
+Spark	0
+Kafka	1
+Kafka	2
+Kafka	3
+Kafka	0
+Python	1
+Python	2
+R & D	3
+
+# name: Concepts that share pages
+# uses: self join
+# columns: slug|shared
+query TI rowsort
+SELECT a.slug, COUNT(b.row_key) AS shared FROM sample_page_concepts a JOIN sample_page_concepts b ON a.book_id = b.book_id AND a.page = b.page WHERE a.slug = 'concept-1' GROUP BY a.slug
+----
+concept-1	27
+
+# name: LEFT JOIN
+# columns: slug|card_id
+query TT rowsort
+SELECT c.slug, t.card_id FROM sample_concepts c LEFT JOIN sample_card_topics t ON t.slug = c.slug
+----
+concept-1	card-5
+concept-2	card-6
+concept-3	card-2
+concept-4	card-3
+concept-5	card-4
+concept-1	card-0
+concept-2	card-1
+concept-6	NULL
+concept-7	NULL
+concept-8	NULL
+concept-9	NULL
+concept-10	NULL
+concept-11	NULL
+concept-12	NULL
+
+# name: RIGHT JOIN
+# columns: slug|card_id
+query TT rowsort
+SELECT c.slug, t.card_id FROM sample_card_topics t RIGHT JOIN sample_concepts c ON t.slug = c.slug
+----
+concept-1	card-5
+concept-2	card-6
+concept-3	card-2
+concept-4	card-3
+concept-5	card-4
+concept-1	card-0
+concept-2	card-1
+concept-6	NULL
+concept-7	NULL
+concept-8	NULL
+concept-9	NULL
+concept-10	NULL
+concept-11	NULL
+concept-12	NULL
+
+# name: FULL JOIN
+# columns: slug|card_id
+query TT rowsort
+SELECT c.slug, t.card_id FROM sample_concepts c FULL JOIN sample_card_topics t ON t.slug = c.slug
+----
+concept-1	card-5
+concept-2	card-6
+concept-3	card-2
+concept-4	card-3
+concept-5	card-4
+concept-1	card-0
+concept-2	card-1
+concept-6	NULL
+concept-7	NULL
+concept-8	NULL
+concept-9	NULL
+concept-10	NULL
+concept-11	NULL
+concept-12	NULL
+
+# name: CROSS JOIN
+# columns: slug|day
+query TT rowsort
+SELECT c.slug, d.day FROM sample_concepts c CROSS JOIN sample_daily d
+----
+concept-1	2026-01-01
+concept-2	2026-01-01
+concept-3	2026-01-01
+concept-4	2026-01-01
+concept-5	2026-01-01
+concept-6	2026-01-01
+concept-7	2026-01-01
+concept-8	2026-01-01
+concept-9	2026-01-01
+concept-10	2026-01-01
+concept-11	2026-01-01
+concept-12	2026-01-01
+concept-1	2026-01-02
+concept-2	2026-01-02
+concept-3	2026-01-02
+concept-4	2026-01-02
+concept-5	2026-01-02
+concept-6	2026-01-02
+concept-7	2026-01-02
+concept-8	2026-01-02
+concept-9	2026-01-02
+concept-10	2026-01-02
+concept-11	2026-01-02
+concept-12	2026-01-02
+concept-1	2026-01-03
+concept-2	2026-01-03
+concept-3	2026-01-03
+concept-4	2026-01-03
+concept-5	2026-01-03
+concept-6	2026-01-03
+concept-7	2026-01-03
+concept-8	2026-01-03
+concept-9	2026-01-03
+concept-10	2026-01-03
+concept-11	2026-01-03
+concept-12	2026-01-03
+concept-1	2026-01-04
+concept-2	2026-01-04
+concept-3	2026-01-04
+concept-4	2026-01-04
+concept-5	2026-01-04
+concept-6	2026-01-04
+concept-7	2026-01-04
+concept-8	2026-01-04
+concept-9	2026-01-04
+concept-10	2026-01-04
+concept-11	2026-01-04
+concept-12	2026-01-04
+concept-1	2026-01-05
+concept-2	2026-01-05
+concept-3	2026-01-05
+concept-4	2026-01-05
+concept-5	2026-01-05
+concept-6	2026-01-05
+concept-7	2026-01-05
+concept-8	2026-01-05
+concept-9	2026-01-05
+concept-10	2026-01-05
+concept-11	2026-01-05
+concept-12	2026-01-05
+concept-1	2026-01-06
+concept-2	2026-01-06
+concept-3	2026-01-06
+concept-4	2026-01-06
+concept-5	2026-01-06
+concept-6	2026-01-06
+concept-7	2026-01-06
+concept-8	2026-01-06
+concept-9	2026-01-06
+concept-10	2026-01-06
+concept-11	2026-01-06
+concept-12	2026-01-06
+
+# name: Three table join
+# columns: grp|card_id|answers
+query TTI rowsort
+SELECT c.grp, t.card_id, m.answers FROM sample_concepts c JOIN sample_card_topics t ON t.slug = c.slug JOIN sample_mastery m ON m.slug = c.slug
+----
+Spark	card-5	0
+Spark	card-6	1
+Spark	card-2	2
+Spark	card-3	3
+Spark	card-4	0
+Spark	card-0	0
+Spark	card-1	1
+
+# name: Join on null keys
+# columns: slug|other
+query TT rowsort
+SELECT a.slug, b.slug AS other FROM sample_mastery a JOIN sample_mastery b ON a.score = b.score
+----
+concept-2	concept-2
+concept-3	concept-3
+concept-4	concept-4
+concept-6	concept-6
+concept-7	concept-7
+concept-8	concept-8
+concept-10	concept-10
+concept-11	concept-11
+concept-12	concept-12
+
+# name: Join with WHERE
+# columns: slug|answers
+query TI rowsort
+SELECT c.slug, m.answers FROM sample_concepts c JOIN sample_mastery m ON c.slug = m.slug WHERE m.answers > 1 AND c.pages > 20
+----
+concept-4	3
+concept-7	2
+concept-8	3
+concept-11	2
+concept-12	3
+
+# name: Non-equal join
+# columns: slug|other
+query TT rowsort
+SELECT a.slug, b.slug AS other FROM sample_concepts a JOIN sample_concepts b ON a.grp = b.grp AND a.pages < b.pages
+----
+concept-1	concept-5
+concept-2	concept-5
+concept-3	concept-5
+concept-4	concept-5
+concept-6	concept-9
+concept-7	concept-9
+concept-8	concept-9
+concept-10	concept-11
+concept-1	concept-4
+concept-2	concept-4
+concept-3	concept-4
+concept-6	concept-8
+concept-7	concept-8
+concept-1	concept-3
+concept-2	concept-3
+concept-6	concept-7
+concept-1	concept-2
+
+# name: Column alias in a join
+# columns: s|a
+query TI rowsort
+SELECT c.slug AS s, m.answers AS a FROM sample_concepts c JOIN sample_mastery m ON c.slug = m.slug
+----
+concept-1	0
+concept-2	1
+concept-3	2
+concept-4	3
+concept-5	0
+concept-6	1
+concept-7	2
+concept-8	3
+concept-9	0
+concept-10	1
+concept-11	2
+concept-12	3
+
+# name: USING
+# columns: name|answers
+query TI rowsort
+SELECT c.name, m.answers FROM sample_concepts c JOIN sample_mastery m USING (slug)
+----
+Concept 1	0
+Concept 2	1
+Concept 3	2
+Concept 4	3
+Concept 5	0
+Concept 6	1
+Concept 7	2
+Concept 8	3
+Concept 9	0
+Concept 10	1
+Concept 11	2
+Concept 12	3

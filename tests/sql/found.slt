@@ -1,0 +1,73 @@
+# labukDB Lab tests found by the fuzzer. Each was a wrong answer or a crash when it was found.
+# Check the answer before trusting it: it came from DuckDB and SQLite.
+
+# name: Found by fuzzing: join, limit n, offset, order by
+# uses: fuzz
+# found: seed 1, labukDB said: Different answers: row 1, column 1 is concept-5 from labukDB, concept-4 expected
+# columns: c0
+query T nosort
+SELECT b.slug AS c0 FROM sample_concepts a JOIN sample_card_topics b ON a.slug = b.slug ORDER BY b.slug DESC LIMIT 1 OFFSET 1
+----
+concept-4
+
+# name: Found by fuzzing: limit 0, order by
+# uses: fuzz
+# found: seed 1, labukDB said: Different answers: 29 rows from labukDB, 0 expected
+# columns: c0
+query I nosort
+SELECT book_id AS c0 FROM sample_reading_log ORDER BY book_id DESC LIMIT 0
+----
+
+# name: Found by fuzzing: join, limit 0, order by
+# uses: fuzz
+# found: seed 1, labukDB said: Different answers: 38 rows from labukDB, 0 expected
+# columns: c1
+query T nosort
+SELECT b.slug AS c1 FROM sample_reading_log a JOIN sample_page_concepts b ON a.book_id = b.book_id AND a.page = b.page ORDER BY b.slug DESC LIMIT 0
+----
+
+# name: Found by fuzzing: group by, sum
+# uses: fuzz
+# found: seed 1, labukDB said: Different answers: row 1, column 2 is 0 from labukDB, NULL expected (rows compared in any order)
+# columns: k0|v0
+query IR rowsort
+SELECT answers AS k0, SUM(score) AS v0 FROM sample_mastery GROUP BY answers
+----
+0	NULL
+1	1.25
+2	1.5
+3	1.75
+
+# name: Found by fuzzing: group by, having, min
+# uses: fuzz
+# found: seed 1, labukDB said: Different answers: 6 rows from labukDB, 3 expected
+# columns: k0|v0
+query RR rowsort
+SELECT correct AS k0, MIN(correct) AS v0 FROM sample_daily GROUP BY correct HAVING MIN(correct) > 1
+----
+1.5	1.5
+2.5	2.5
+2	2
+
+# name: Found by fuzzing: left join, limit n, offset, order by
+# uses: fuzz
+# found: seed 1, labukDB said: Different answers: row 3, column 1 is concept-5 from labukDB, concept-4 expected
+# columns: c1
+query T nosort
+SELECT a.slug AS c1 FROM sample_card_topics a LEFT JOIN sample_learning_events b ON a.card_id = b.ref ORDER BY a.slug DESC LIMIT 5 OFFSET 2
+----
+concept-5
+concept-5
+concept-4
+concept-4
+concept-4
+
+# name: Found by fuzzing: limit n, offset, order by
+# uses: fuzz
+# found: seed 1, labukDB said: Different answers: row 1, column 1 is card-6 from labukDB, card-5 expected
+# columns: c0
+query T nosort
+SELECT card_id AS c0 FROM sample_card_topics ORDER BY card_id DESC LIMIT 1 OFFSET 1
+----
+card-5
+

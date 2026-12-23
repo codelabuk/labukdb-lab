@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DATA = Path(os.environ.get("LABUKDB_LAB_DATA", ROOT / "data"))  # made on first run; never committed
 UI = ROOT / "frontend" / "dist"
+TESTS = ROOT / "tests"  # the Lab's own tests: SQL files with their answers, and the baseline a run is judged against
 LABUKDB = Path(os.environ.get("LABUKDB_LAB_SERVER", ROOT / "server" / "target"))  # built by Maven from server/pom.xml
 
 

@@ -1,0 +1,63 @@
+# labukDB Lab tests: basics. Run on the sample_ tables, which never change. See docs/TESTING.md.
+
+# name: Days you read, without repeats
+# uses: SELECT DISTINCT
+# columns: day
+query T rowsort
+SELECT DISTINCT day FROM sample_reading_log
+----
+2026-01-01
+2026-01-02
+2026-01-04
+2026-01-05
+2026-01-06
+2026-01-03
+
+# name: Every column
+# uses: SELECT *
+# columns: slug|name|grp|pages
+query TTTI rowsort
+SELECT * FROM sample_concepts
+----
+concept-1	Concept 1	Spark	0
+concept-2	Concept 2	Spark	10
+concept-3	Concept 3	Spark	20
+concept-4	Concept 4	Spark	30
+concept-5	Concept 5	Spark	40
+concept-6	Concept 6	Kafka	50
+concept-7	Concept 7	Kafka	60
+concept-8	Concept 8	Kafka	70
+concept-9	Concept 9	Kafka	80
+concept-10	Concept 10	Python	90
+concept-11	Concept 11	Python	100
+concept-12	Concept 12	R & D	110
+
+# name: Scalar arithmetic
+# columns: slug|x
+query TI rowsort
+SELECT slug, pages * 2 + 1 AS x FROM sample_concepts
+----
+concept-1	1
+concept-2	21
+concept-3	41
+concept-4	61
+concept-5	81
+concept-6	101
+concept-7	121
+concept-8	141
+concept-9	161
+concept-10	181
+concept-11	201
+concept-12	221
+
+# name: Constant
+# columns: one
+query I rowsort
+SELECT 1 AS one FROM sample_daily
+----
+1
+1
+1
+1
+1
+1

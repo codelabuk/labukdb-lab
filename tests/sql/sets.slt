@@ -1,0 +1,84 @@
+# labukDB Lab tests: sets. Run on the sample_ tables, which never change. See docs/TESTING.md.
+
+# name: Read or asked about
+# uses: UNION
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_mastery WHERE pages_read > 0 UNION SELECT slug FROM sample_card_topics
+----
+concept-9
+concept-11
+concept-12
+concept-6
+concept-8
+concept-3
+concept-1
+concept-2
+concept-5
+concept-4
+
+# name: UNION ALL
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_card_topics UNION ALL SELECT slug FROM sample_card_topics
+----
+concept-1
+concept-2
+concept-3
+concept-4
+concept-5
+concept-1
+concept-2
+concept-1
+concept-2
+concept-3
+concept-4
+concept-5
+concept-1
+concept-2
+
+# name: DISTINCT in a UNION branch
+# columns: grp
+query T rowsort
+SELECT DISTINCT grp FROM sample_concepts UNION ALL SELECT grp FROM sample_concepts
+----
+Kafka
+Spark
+Python
+R & D
+Spark
+Spark
+Spark
+Spark
+Spark
+Kafka
+Kafka
+Kafka
+Kafka
+Python
+Python
+R & D
+
+# name: INTERSECT
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts INTERSECT SELECT slug FROM sample_card_topics
+----
+concept-2
+concept-4
+concept-5
+concept-1
+concept-3
+
+# name: EXCEPT
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts EXCEPT SELECT slug FROM sample_card_topics
+----
+concept-6
+concept-8
+concept-9
+concept-10
+concept-11
+concept-12
+concept-7

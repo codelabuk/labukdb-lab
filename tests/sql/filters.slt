@@ -1,0 +1,186 @@
+# labukDB Lab tests: filters. Run on the sample_ tables, which never change. See docs/TESTING.md.
+
+# name: Names that start with a word
+# uses: LIKE
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts WHERE name LIKE 'Concept 1%'
+----
+concept-1
+concept-10
+concept-11
+concept-12
+
+# name: Not one of these subjects
+# uses: NOT IN
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts WHERE grp NOT IN ('Spark', 'Kafka')
+----
+concept-10
+concept-11
+concept-12
+
+# name: IS NULL
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_mastery WHERE score IS NULL
+----
+concept-1
+concept-5
+concept-9
+
+# name: IS NOT NULL
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_mastery WHERE score IS NOT NULL
+----
+concept-2
+concept-3
+concept-4
+concept-6
+concept-7
+concept-8
+concept-10
+concept-11
+concept-12
+
+# name: IN list
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts WHERE grp IN ('Spark','Kafka')
+----
+concept-1
+concept-2
+concept-3
+concept-4
+concept-5
+concept-6
+concept-7
+concept-8
+concept-9
+
+# name: BETWEEN
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts WHERE pages BETWEEN 20 AND 60
+----
+concept-3
+concept-4
+concept-5
+concept-6
+concept-7
+
+# name: OR
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts WHERE grp = 'Spark' OR pages > 90
+----
+concept-1
+concept-2
+concept-3
+concept-4
+concept-5
+concept-11
+concept-12
+
+# name: Nested AND OR
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts WHERE (grp = 'Spark' OR grp = 'Kafka') AND pages > 20
+----
+concept-4
+concept-5
+concept-6
+concept-7
+concept-8
+concept-9
+
+# name: Not equal
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts WHERE grp <> 'Spark'
+----
+concept-6
+concept-7
+concept-8
+concept-9
+concept-10
+concept-11
+concept-12
+
+# name: NOT
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts WHERE NOT grp = 'Spark'
+----
+concept-6
+concept-7
+concept-8
+concept-9
+concept-10
+concept-11
+concept-12
+
+# name: NOT LIKE
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts WHERE name NOT LIKE 'Concept 1%'
+----
+concept-2
+concept-3
+concept-4
+concept-5
+concept-6
+concept-7
+concept-8
+concept-9
+
+# name: Column to column
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_mastery WHERE pages_read < answers
+----
+concept-4
+concept-7
+concept-8
+concept-10
+concept-11
+concept-12
+
+# name: No WHERE match
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts WHERE pages > 99999
+----
+
+# name: Text with a quote
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts WHERE grp = 'it''s'
+----
+
+# name: Ampersand text
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts WHERE grp = 'R & D'
+----
+concept-12
+
+# name: Negative number
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts WHERE pages > -1
+----
+concept-1
+concept-2
+concept-3
+concept-4
+concept-5
+concept-6
+concept-7
+concept-8
+concept-9
+concept-10
+concept-11
+concept-12

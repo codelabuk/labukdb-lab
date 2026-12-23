@@ -1,0 +1,140 @@
+# labukDB Lab tests: aggregates. Run on the sample_ tables, which never change. See docs/TESTING.md.
+
+# name: Number of different books read
+# uses: COUNT(DISTINCT)
+# columns: books
+query I rowsort
+SELECT COUNT(DISTINCT book_id) AS books FROM sample_reading_log
+----
+4
+
+# name: Concepts with a low average
+# uses: HAVING after a join
+# columns: slug|score
+query TR rowsort
+SELECT t.slug, AVG(e.value) AS score FROM sample_learning_events e JOIN sample_card_topics t ON e.ref = t.card_id GROUP BY t.slug HAVING AVG(e.value) < 0.6
+----
+concept-3	0.5
+concept-2	0.375
+concept-5	0.375
+
+# name: Subjects with many concepts
+# uses: HAVING
+# columns: grp|n
+query TI rowsort
+SELECT grp, COUNT(slug) AS n FROM sample_concepts GROUP BY grp HAVING COUNT(slug) > 3
+----
+Spark	5
+Kafka	4
+
+# name: Counting no rows
+# uses: COUNT of nothing
+# columns: n
+query I rowsort
+SELECT COUNT(event_id) AS n FROM sample_learning_events WHERE event_id < 0
+----
+0
+
+# name: Counting every row
+# uses: COUNT(*)
+# columns: n
+query I rowsort
+SELECT COUNT(*) AS n FROM sample_page_concepts
+----
+68
+
+# name: Most read books
+# uses: ORDER BY a count
+# columns: book_id|pages
+query II nosort
+SELECT book_id, COUNT(page) AS pages FROM sample_reading_log GROUP BY book_id ORDER BY pages DESC, book_id LIMIT 5
+----
+1	8
+2	7
+3	7
+4	7
+
+# name: SUM of nothing
+# columns: s
+query T rowsort
+SELECT SUM(pages) AS s FROM sample_concepts WHERE pages > 99999
+----
+NULL
+
+# name: MIN MAX text
+# columns: a|b
+query TT rowsort
+SELECT MIN(slug) AS a, MAX(slug) AS b FROM sample_concepts
+----
+concept-1	concept-9
+
+# name: AVG skips null
+# columns: a|n
+query RI rowsort
+SELECT AVG(score) AS a, COUNT(score) AS n FROM sample_mastery
+----
+0.5	9
+
+# name: SUM DISTINCT
+# columns: s
+query I rowsort
+SELECT SUM(DISTINCT book_id) AS s FROM sample_reading_log
+----
+10
+
+# name: Sum of expression
+# columns: s
+query I rowsort
+SELECT SUM(pages * 2) AS s FROM sample_concepts
+----
+1320
+
+# name: Group by two
+# columns: book_id|page|n
+query III rowsort
+SELECT book_id, page, COUNT(row_key) AS n FROM sample_reading_log GROUP BY book_id, page
+----
+1	1	3
+1	2	2
+1	5	2
+1	8	1
+2	1	2
+2	2	2
+2	5	1
+2	8	2
+3	1	2
+3	2	2
+3	5	1
+3	8	2
+4	1	3
+4	2	1
+4	5	2
+4	8	1
+
+# name: Group by null key
+# columns: score|n
+query RI rowsort
+SELECT score, COUNT(slug) AS n FROM sample_mastery GROUP BY score
+----
+0.166666666667	1
+0.75	1
+0.583333333333	1
+NULL	3
+0.25	1
+0.0833333333333	1
+0.416666666667	1
+0.5	1
+0.833333333333	1
+0.916666666667	1
+
+# name: ROLLUP
+# answers: from DuckDB only; the other could not run it
+# columns: grp|n
+query TI rowsort
+SELECT grp, COUNT(slug) AS n FROM sample_concepts GROUP BY ROLLUP(grp)
+----
+NULL	12
+Spark	5
+Kafka	4
+Python	2
+R & D	1

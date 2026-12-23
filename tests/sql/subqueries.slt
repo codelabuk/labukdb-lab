@@ -1,0 +1,117 @@
+# labukDB Lab tests: subqueries. Run on the sample_ tables, which never change. See docs/TESTING.md.
+
+# name: Only the latest answer
+# uses: window in a derived table
+# columns: ref|value
+query TR rowsort
+SELECT ref, value FROM (SELECT ref, value, ROW_NUMBER() OVER (PARTITION BY ref ORDER BY event_id DESC) AS nth FROM sample_learning_events WHERE kind = 'quiz_answer') AS x WHERE nth = 1
+----
+card-1	1
+card-5	0
+card-2	0.5
+card-3	1
+card-6	0.5
+card-0	1
+card-4	0
+
+# name: Different pages per concept
+# uses: DISTINCT in a derived table
+# columns: slug|pages
+query TI rowsort
+SELECT slug, COUNT(page) AS pages FROM (SELECT DISTINCT p.slug, p.book_id, p.page FROM sample_reading_log r JOIN sample_page_concepts p ON r.book_id = p.book_id AND r.page = p.page) AS x GROUP BY slug
+----
+concept-6	1
+concept-1	5
+concept-3	2
+concept-7	1
+concept-5	3
+concept-2	1
+concept-4	2
+concept-9	4
+concept-11	1
+
+# name: Nothing to leave out
+# uses: NOT EXISTS, no matches inside
+# columns: slug
+query T rowsort
+SELECT c.slug FROM sample_concepts c WHERE NOT EXISTS (SELECT m.slug FROM sample_mastery m WHERE m.slug = c.slug AND m.touched = 5)
+----
+concept-1
+concept-2
+concept-3
+concept-4
+concept-5
+concept-6
+concept-7
+concept-8
+concept-9
+concept-10
+concept-11
+concept-12
+
+# name: Named steps
+# uses: WITH
+# columns: day
+query T rowsort
+WITH busy AS (SELECT day, pages FROM sample_daily WHERE pages > 1) SELECT day FROM busy
+----
+2026-01-02
+2026-01-03
+2026-01-05
+2026-01-06
+
+# name: IN subquery
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts WHERE slug IN (SELECT slug FROM sample_card_topics)
+----
+concept-1
+concept-2
+concept-3
+concept-4
+concept-5
+
+# name: NOT IN subquery
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts WHERE slug NOT IN (SELECT slug FROM sample_card_topics)
+----
+concept-6
+concept-7
+concept-8
+concept-9
+concept-10
+concept-11
+concept-12
+
+# name: EXISTS
+# columns: slug
+query T rowsort
+SELECT c.slug FROM sample_concepts c WHERE EXISTS (SELECT t.slug FROM sample_card_topics t WHERE t.slug = c.slug)
+----
+concept-1
+concept-2
+concept-3
+concept-4
+concept-5
+
+# name: Scalar subquery
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts WHERE pages > (SELECT AVG(pages) FROM sample_concepts)
+----
+concept-7
+concept-8
+concept-9
+concept-10
+concept-11
+concept-12
+
+# name: Subquery in FROM
+# columns: grp|n
+query TI rowsort
+SELECT grp, n FROM (SELECT grp, COUNT(slug) AS n FROM sample_concepts GROUP BY grp) AS x WHERE n > 1
+----
+Python	2
+Spark	5
+Kafka	4

@@ -10,7 +10,12 @@ from urllib.parse import unquote
 
 from .config import DATA, LABUKDB, LIBRARY
 
-PORT = 9448  # labuk-library's own server uses 9447, so both can run at once
+PORT = int(os.environ.get("LABUKDB_LAB_PORT", 9448))  # labuk-library's own server uses 9447; the test command uses 9450, so all can run at once
+
+
+def log():
+    """Where labukDB's server writes, one file per port so two servers do not write over each other."""
+    return DATA / ("labukdb.log" if PORT == 9448 else f"labukdb-{PORT}.log")
 # The sample tables' columns, the key labuk-library merges on, and the partition column. The same as labuk-library's tables.
 TABLES = {
     "learning_events": ([("event_id", "long"), ("ts", "long"), ("day", "string"), ("ref", "string"), ("title", "string"), ("value", "double"), ("kind", "string")], None, "kind"),
@@ -78,7 +83,7 @@ def client():
         home = DATA / "labukdb-home"
         (home / ".labukdb").mkdir(parents=True, exist_ok=True)
         catalog()
-        out = open(DATA / "labukdb.log", "w", encoding="utf8")
+        out = open(log(), "w", encoding="utf8")
         watch = LABUKDB / "labuk-watch.jar"  # sees labukDB's operators run
         # Arrow is on the classpath, so it is in the unnamed module: naming org.apache.arrow.memory.core only prints a warning.
         _server = subprocess.Popen(
@@ -87,10 +92,10 @@ def client():
              "LocalServer", str(PORT)],
             stdin=subprocess.PIPE, stdout=out, stderr=out, cwd=DATA)
         for _ in range(120):
-            if "labukdb ready" in (DATA / "labukdb.log").read_text("utf8", "replace"):
+            if "labukdb ready" in log().read_text("utf8", "replace"):
                 break
             if _server.poll() is not None:
-                raise Trouble("labukDB stopped while starting; see data/labukdb.log")
+                raise Trouble(f"labukDB stopped while starting; see {log()}")
             time.sleep(0.25)
     return flight.FlightClient(f"grpc://127.0.0.1:{PORT}")
 

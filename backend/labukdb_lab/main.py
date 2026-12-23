@@ -10,7 +10,7 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import lab
@@ -41,6 +41,11 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost
 
 class SizeIn(BaseModel):
     size: Literal["10k", "100k", "1m"]
+
+
+class FuzzIn(BaseModel):
+    count: int = Field(200, ge=10, le=2000)
+    seed: int | None = None
 
 
 class QueryIn(BaseModel):
@@ -89,7 +94,7 @@ def lab_page():
 @app.post("/api/lab/check")
 def lab_check():
     try:
-        return lab.check()
+        return {k: v for k, v in lab.check().items() if k != "results"}  # the rows of every answer stay on the server
     except lake.Trouble as e:
         raise HTTPException(503, f"labukDB is not available: {e}")
 
@@ -97,6 +102,11 @@ def lab_check():
 @app.post("/api/lab/bench")
 def lab_bench(body: SizeIn):
     return busy_with("lab") or enqueue("lab", lambda report: lab.bench(body.size, report))
+
+
+@app.post("/api/lab/fuzz")
+def lab_fuzz(body: FuzzIn):
+    return busy_with("fuzz") or enqueue("fuzz", lambda report: {"fuzz": lab.fuzz(body.count, body.seed, report)})
 
 
 @app.post("/api/lab/query")

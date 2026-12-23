@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, Copy, Head, isCrash, isWrong, num, plural, when } from './lib'
+import { api, Copy, Head, isCrash, isWrong, num, plural, useJob, when } from './lib'
 
 const LOOK = { w: ['✗', 'Wrong answer'], c: ['!', 'Crash'], u: ['○', 'Not supported'], p: ['✓', 'Passed'], n: ['·', 'Not run yet'] }
 const state = (q) => !q ? 'n' : q.ok ? 'p' : isWrong(q) ? 'w' : isCrash(q) ? 'c' : 'u'
@@ -21,6 +21,7 @@ export function Correctness({ d, reload, open, explain, check, checking, checkFa
     </Head>
     {(checkFail || fail) && <p className="bad" role="alert">{checkFail || fail}</p>}
     {d.last_check?.leaked > 0 && <p className="bad">{num(d.last_check.leaked)} bytes of memory were not given back.</p>}
+    <Gate d={d} />
     <div className="filters" role="group" aria-label="Show">{[['all', `All ${list.length}`], ['w', `✗ Wrong ${count('w')}`], ['c', `! Crash ${count('c')}`], ['u', `○ Unsupported ${count('u')}`], ['p', `✓ Passed ${count('p')}`]].map(([k, text]) =>
       <button key={k} type="button" aria-pressed={k === filter} onClick={() => setFilter(k)}>{text}</button>)}</div>
     <div className="cols">
@@ -42,10 +43,59 @@ export function Correctness({ d, reload, open, explain, check, checking, checkFa
           <Copy text={report({ ...sel, what: sel.q?.what || '', issue })}>Copy as issue</Copy></div>
       </aside>
     </div>
+    <div className="cols">
+      <Probes probes={d.last_check?.probes || []} />
+      <Fuzz reload={reload} open={open} />
+    </div>
     {others.length > 0 && <details className="unfold" open><summary>Found outside the checks: your queries and the Lab's own tests <em className="count">{others.length}</em></summary>
       <ul className="issues">{others.map(x => <li key={x.id}><b>{isWrong(x) ? '✗' : isCrash(x) ? '!' : '○'} {x.name}</b><p>{x.what}</p>{x.sql && <code>{x.sql}</code>}
         <small>{x.what.startsWith('Different') && `labukDB: ${x.labukdb.slice(0, 160)} Expected: ${x.sqlite.slice(0, 160)}. `}Seen {plural(x.times, 'time')}, last {when(x.last)}.</small>
         <div className="actions">{x.sql && <button type="button" className="btn small" onClick={() => open(x.sql)}>Open in Workbench</button>}<button type="button" className="btn small" onClick={() => clear(x)}>Clear</button></div></li>)}</ul></details>}
     <details className="unfold"><summary>Known limits, written down by hand <em className="count">{d.known.length}</em></summary><ul className="issues">{d.known.map(x => <li key={x.name}><b>{x.name}</b><p>{x.what}</p></li>)}</ul></details>
   </>
+}
+
+const CMD = 'python -m labukdb_lab.test'
+
+/** The verdict on the last run: worse than the baseline or not. The same verdict the test command gives. */
+function Gate({ d }) {
+  const g = d.last_check?.gate, b = d.baseline
+  if (!d.last_check) return null
+  if (!g) return <p className="meta">This run was made before runs were judged against a baseline. Run the tests again.</p>
+  return <section className={`card gate ${g.ok ? 'ok' : 'no'}`} role="status" aria-label="Verdict">
+    <b className="verdict-word">{g.ok ? 'PASS' : 'FAIL'}</b>
+    <div><p>{g.ok ? 'Nothing is worse than the baseline' : `${plural(g.fail.length, 'thing')} worse than the baseline`}{b ? `, accepted ${b.at} with ${b.tests} tests` : ''}.
+      {' '}{g.counts.pass} of {g.total} pass · {g.counts.wrong} wrong · {g.counts.crash} {g.counts.crash === 1 ? 'crash' : 'crashes'} · {g.counts.unsupported} not supported.</p>
+      {g.fail.length > 0 && <ul>{g.fail.map(x => <li key={x}>{x}</li>)}</ul>}
+      {g.better.length > 0 && <p className="is-right">Better: {g.better.join('; ')}. Accept it with <code>{CMD} --update-baseline</code>.</p>}
+      {g.new.length > 0 && <p className="meta">{plural(g.new.length, 'new test')} failing, not judged until accepted into the baseline.</p>}
+    </div>
+  </section>
+}
+
+const Probes = ({ probes }) => <section className="card wide"><h2>Probes <small className="meta">measured on labukDB itself, not answers</small></h2>
+  {probes.length ? <ul className="probes">{probes.map(p => <li key={p.name}>
+    <b className={p.ok === true ? 'is-right' : p.ok === false ? 'is-wrong' : 'meta'}>{p.ok === true ? '✓' : p.ok === false ? '✗' : '–'} {p.name}</b><small>{p.what}</small></li>)}</ul>
+    : <p className="meta">Run the tests to measure them.</p>}</section>
+
+/** Random queries compared with DuckDB and SQLite, to find what no test asks. */
+function Fuzz({ reload, open }) {
+  const [count, setCount] = useState(200), [seed, setSeed] = useState(''), job = useJob(reload), r = job.job?.fuzz
+  return <section className="card stack-2"><h2>Fuzzing</h2>
+    <p className="meta">Random queries on the sample tables, compared with DuckDB and SQLite. The same seed makes the same queries.</p>
+    <div className="actions">
+      <label className="field">Queries <input type="number" min="10" max="2000" step="50" value={count} onChange={e => setCount(+e.target.value)} /></label>
+      <label className="field">Seed <input inputMode="numeric" placeholder="random" value={seed} onChange={e => setSeed(e.target.value.replace(/\D/g, ''))} /></label>
+      <button type="button" className="btn main" disabled={job.busy} onClick={() => job.run('/lab/fuzz', { count, seed: seed === '' ? null : +seed })}>{job.busy ? 'Fuzzing…' : 'Fuzz labukDB'}</button>
+    </div>
+    {job.busy && <p className="meta" role="status">{job.job.step}</p>}
+    {job.job?.state === 'failed' && <p className="bad">{job.job.step}</p>}
+    {r && <>
+      <p>Seed {r.seed}: {r.count} queries · <b className="is-right">{r.tally.ok} right</b> · <b className={r.tally.wrong ? 'is-wrong' : ''}>{r.tally.wrong} wrong</b> · {r.tally.crash} crashed · {r.tally.unsupported} not supported · {r.tally.skip} without a reference</p>
+      {r.findings.length > 0 ? <ul className="issues">{r.findings.map(f => <li key={f.sql}><b>{f.verdict === 'wrong' ? '✗' : '!'} {f.features.join(', ')}</b><p>{f.what}</p><code>{f.sql}</code>
+        <div className="actions"><button type="button" className="btn small" onClick={() => open(f.sql)}>Open in Workbench</button></div></li>)}</ul>
+        : <p className="meta">No new kind of failure found.</p>}
+      <p className="meta">Each finding is also an issue below. To keep them as tests: <code>{CMD} --fuzz {r.count} --seed {r.seed} --save</code></p>
+    </>}
+  </section>
 }

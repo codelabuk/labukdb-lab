@@ -27,6 +27,10 @@ def init():
     with connect() as con:
         con.execute("pragma journal_mode=wal")
         con.executescript(SCHEMA)
+        have = {r["name"] for r in con.execute("pragma table_info(check_runs)")}
+        for column in ("probes", "gate"):  # added later: the probes' results and the verdict against the baseline
+            if column not in have:
+                con.execute(f"alter table check_runs add column {column} text")
 
 
 def rows(con, sql, *args):

@@ -5,7 +5,8 @@ DuckDB and SQLite and shows where labukDB is wrong, slow or missing a feature.
 
 - **Query** labukDB alone, or compare all three engines' answers.
 - **Show how it runs:** a graph of the steps labukDB took, with time, rows, files and memory for each, next to DuckDB's plan.
-- **Harder SQL:** 85 queries on small sample tables that never change. An issue goes away only when labukDB answers correctly.
+- **Tests:** 92 SQL tests with their answers in `tests/sql`, probes that measure labukDB itself, and a fuzzer that tries random
+  queries. Each run is judged against a baseline and fails when anything got worse. See [docs/TESTING.md](docs/TESTING.md).
 - **Issues:** every failure the Lab has seen, split into wrong answers, crashes and missing features, plus problems written down by hand.
 
 It started as a tab in [labuk-library](https://github.com/codelabuk/labuk-library), my study app.
@@ -49,7 +50,10 @@ Windows, macOS or Linux (tested on Windows), with Python 3.13 and [uv](https://d
 
 After changing labukDB, close the Lab, run steps 1 and 2 again, then start it.
 
-To add a check, add a line to `CHECKS` in `backend/labukdb_lab/lab.py`. Take a line out of `KNOWN` once you have fixed it.
+To test labukDB from the command line, the way CI would: `cd backend`, then `.venv/Scripts/python -m labukdb_lab.test` (Windows) or
+`.venv/bin/python -m labukdb_lab.test`. It exits with 1 when anything is worse than `tests/baseline.json`. To add a test, add a record
+to a file in `tests/sql`; [docs/TESTING.md](docs/TESTING.md) explains the format, the pass rules and the fuzzer. Take a line out of
+`KNOWN` in `backend/labukdb_lab/lab.py` once labukDB has fixed it.
 
 ## Licence
 
