@@ -55,3 +55,19 @@ export function useJob(done) {
   }
   return { job, run, busy: !!job && !['done', 'failed'].includes(job.state) }
 }
+
+export const when = (s) => new Date(s * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+export const ms = (x) => x == null ? '–' : `${x < 10 ? x.toFixed(1) : num(Math.round(x))} ms`
+
+// An error is safer than a wrong answer that nobody notices, so the two are kept apart.
+export const isWrong = (x) => /^Different|^Arrow memory/.test(x.what || '')
+
+export const copy = (text) => navigator.clipboard?.writeText(text)
+
+/** A button that copies, and says that it did. */
+export function Copy({ text, children }) {
+  const [done, set] = useState(false)
+  return <button type="button" className="btn" onClick={() => copy(text).then(() => { set(true); setTimeout(() => set(false), 1500) })}>{done ? 'Copied' : children}</button>
+}
+
+export const Head = ({ title, sub, children }) => <header className="head"><div><h1>{title}</h1><p>{sub}</p></div><div className="head-side">{children}</div></header>

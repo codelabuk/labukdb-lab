@@ -1,4 +1,4 @@
-"""The Lab's own results: issues labukDB showed, and benchmark runs. SQLite's copy of the tables is data/lab/lab.db."""
+"""The Lab's own results: issues labukDB showed, check runs and benchmark runs. SQLite's copy of the tables is data/lab/lab.db."""
 import sqlite3
 from contextlib import contextmanager
 
@@ -8,6 +8,7 @@ DB = DATA / "results.db"
 SCHEMA = """
 create table if not exists engine_issues(id text primary key, name text, sql text, what text, labukdb text, sqlite text, first real, last real, times int);
 create table if not exists lab_runs(id integer primary key, at real, size text, build real, results text);
+create table if not exists check_runs(id integer primary key, at real, build real, leaked int, results text);
 """
 
 

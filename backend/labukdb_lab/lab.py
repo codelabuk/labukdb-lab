@@ -243,9 +243,13 @@ def ready(size=None, say=lambda text: None):
 
 
 def tables():
-    out = [{"name": n, "columns": [c for c, _ in lake.schema(r)[0]], "about": "library"} for n, r in sorted(lake.library().items())]
+    def table(name, root, about):
+        columns = lake.schema(root)[0]
+        return {"name": name, "columns": [c for c, _ in columns], "types": [str(t) for _, t in columns], "about": about}
+
+    out = [table(n, r, "library") for n, r in sorted(lake.library().items())]
     for name, root in sorted(lake.extra().items()):
-        out.append({"name": name, "columns": [c for c, _ in lake.schema(root)[0]], "about": "sample" if name.startswith("sample_") else "benchmark"})
+        out.append(table(name, root, "sample" if name.startswith("sample_") else "benchmark"))
     return out
 
 
@@ -407,7 +411,8 @@ def look():
     with connect() as con:
         runs = {s: [r | {"results": json.loads(r["results"])} for r in rows(con, "select at, build, results from lab_runs where size=? order by at desc limit 2", s)] for s in SIZES}
         issues = rows(con, "select * from engine_issues order by last desc")
-    return {"library": str(LIBRARY) if lake.library() else None, "tables": tables(), "duckdb": duck, "build": build(), "issues": issues, "known": [{"name": n, "what": w} for n, w in KNOWN], "sizes": SIZES, "runs": runs}
+        past = history(con)
+    return {"library": str(LIBRARY) if lake.library() else None, "tables": tables(), "duckdb": duck, "build": build(), "issues": issues, "known": [{"name": n, "what": w} for n, w in KNOWN], "sizes": SIZES, "runs": runs, "checks": checks()} | past
 
 
 def build():
@@ -443,12 +448,33 @@ def query(sql, compare):
                 "same": equal, "wrong": what}
 
 
+def checks():
+    """The harder queries as they are run: on the sample tables."""
+    tables = r"\b(FROM|JOIN) (?=(" + "|".join(lake.TABLES) + r")\b)"
+    return [{"name": n, "uses": u, "sql": flat(re.sub(tables, r"\1 sample_", s))} for n, u, s in CHECKS]
+
+
+def history(con):
+    """Past check runs: the latest one in full, the one to compare it with, and a count for each."""
+    runs = [dict(r, questions=json.loads(r.pop("results"))) for r in rows(con, "select at, build, leaked, results from check_runs order by at desc limit 20")]
+    counts = []
+    for r in reversed(runs):
+        q = r["questions"]
+        wrong = sum(x["what"].startswith("Different") for x in q if not x["ok"])
+        passed = sum(x["ok"] for x in q)
+        counts.append({"at": r["at"], "build": r["build"], "total": len(q), "passed": passed, "wrong": wrong, "unsupported": len(q) - passed - wrong})
+    last = runs[0] if runs else None
+    # The last run of an earlier build says what this build changed; with only one build, the run before.
+    before = next((r for r in runs[1:] if r["build"] != last["build"]), runs[1] if len(runs) > 1 else None) if last else None
+    return {"last_check": last, "previous_check": before, "check_runs": counts}
+
+
 def check():
     """The harder queries on the sample tables. An issue goes away only when labukDB answers the query correctly."""
     ready()
     with connect() as con:
         join_copy(con)
-        out, sqls = [], [flat(re.sub(r"\b(FROM|JOIN) (?=(" + "|".join(lake.TABLES) + r")\b)", r"\1 sample_", s)) for _, _, s in CHECKS]
+        out, sqls = [], [x["sql"] for x in checks()]
         duck = Duck(*sqls)
         with lake._lock:
             c = lake.client()
@@ -460,6 +486,7 @@ def check():
             leaked = int(lake.act(c, "memory"))
         settle(con, "Memory still held after the queries", "", "Arrow memory was not given back when the queries finished" if leaked else "",
                {"labukdb": ({"bytes": leaked}, 0, ""), "sqlite": ({"bytes": 0}, 0, "")})
+        con.execute("insert into check_runs(at, build, leaked, results) values(?,?,?,?)", (time.time(), build(), leaked, json.dumps(out)))
     return {"questions": out, "leaked": leaked}
 
 

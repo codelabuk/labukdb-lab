@@ -164,8 +164,9 @@ def labukdb(raw):
             n["notes"].append(f"{'All' if n['cached'] == n['files'] else n['cached']} of {n['files']} files came from labukDB's memory, not from disk." if n["files"] > 1 else "The file came from labukDB's memory, not from disk.")
     spans = [x for n in nodes for x in n["spans"]] + [x for v in planning.values() for x in v]
     for n in nodes:
+        n["at"] = round(min((a for a, _ in n["spans"]), default=0), 2)  # when the step began, for the timeline
         n["ms"] = covered(n.pop("spans"))
-    plan = [{"name": k, "ms": covered(v)} for k, v in planning.items()]
+    plan = [{"name": k, "ms": covered(v), "at": round(min(a for a, _ in v), 2)} for k, v in planning.items()]
     return finish(nodes, raw["ms"], plan) | {"planning": plan, "other": max(raw["ms"] - covered(spans), 0), "plans": raw["plans"], "peak": raw["peak"], "error": raw.get("error")}
 
 

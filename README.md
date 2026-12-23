@@ -28,7 +28,9 @@ Without a folder, only the `sample_*` tables are there and the benchmark is off.
 
 - `server/` is a small Java program that runs labukDB as an Arrow Flight server on 127.0.0.1:9448. It is **read-only**: SQL, a traced
   run and a memory reading, nothing that writes, merges, compacts or vacuums.
-  `Watch.java` is a Java agent that records labukDB's operators as they run, so labukDB needs no change to be drawn as a graph.
+  `Watch.java` is a Java agent built with [Byte Buddy](https://bytebuddy.net): when labukDB starts, it wraps every method in labukDB's
+  execution package that returns an Arrow table, and records its time, rows, memory and caller. So labukDB needs no change to be drawn
+  as a graph. It is a stopgap until labukDB has its own `EXPLAIN ANALYZE`.
 - `backend/` is Python (FastAPI) on 127.0.0.1:8330. labukDB and DuckDB read the same Parquet files with the same 512 MB limit.
   SQLite gets its own copy.
 - `frontend/` is the web page (React, Vite).
