@@ -20,12 +20,18 @@ export function Overview({ d, size, go, open, all, checking, checkFail, bench })
   const slower = latest?.results.filter(q => { const b = earlier?.results.find(x => x.name === q.name)?.ms.labukdb, a = q.ms.labukdb; return a != null && b && (a - b) / b > .1 }).map(q => q.name) || []
 
   // Worst first: an answer that is silently wrong, then limits seen by hand, then features that fail loudly.
+  const isUnsupported = (x) => !isWrong(x) && !isCrash(x)
   const failing = last ? last.questions.filter(q => !q.ok) : d.issues
   const mine = d.issues.filter(x => x.name === 'Your query' && isWrong(x))
   const fix = [
     ...failing.filter(isWrong).map(x => ({ tag: 'Wrong', tone: 'bad', name: x.name, why: x.what, sql: x.sql })),
     ...(last ? mine.map(x => ({ tag: 'Wrong', tone: 'bad', name: x.sql, why: x.what, sql: x.sql })) : []),
     ...failing.filter(isCrash).map(x => ({ tag: 'Crash', tone: 'warn', name: x.name, why: x.what, sql: x.sql })),
+    // What an answer cannot show: memory left behind, values lost on the way, columns read for nothing
+    ...(last?.probes || []).filter(p => p.ok === false).map(p => ({ tag: 'Probe', tone: p.name === 'Memory given back' ? 'bad' : 'warn', name: p.name, why: p.what })),
+    // Found by fuzzing and not a test yet (a saved one is already in the list above)
+    ...d.issues.filter(x => x.name.startsWith('Fuzzing') && !isUnsupported(x) && !d.checks.some(c => c.sql === x.sql))
+      .map(x => ({ tag: isWrong(x) ? 'Wrong' : 'Crash', tone: isWrong(x) ? 'bad' : 'warn', name: x.name, why: x.what, sql: x.sql })),
     ...d.known.map(x => ({ tag: 'Known', tone: 'warn', name: x.name, why: x.what })),
   ]
   const unsupported = last?.questions.filter(q => !q.ok && !isWrong(q) && !isCrash(q)) || []
@@ -43,6 +49,7 @@ export function Overview({ d, size, go, open, all, checking, checkFail, bench })
       <Kpi label="Time against DuckDB" value={speed ? `${speed.x.toFixed(1)}×` : '–'} note={speed ? `median of ${plural(speed.n, 'benchmark query', 'benchmark queries')}` : 'No benchmark run yet'} tone={speed && speed.x > 1 ? 'is-warn' : 'meta'} />
       <Kpi label="Memory left behind" value={last ? (last.leaked ? `${num(last.leaked)} B` : '0 B') : '–'} note={!last ? 'Not run yet' : last.leaked ? 'Not given back' : 'All Arrow buffers returned'} tone={last?.leaked ? 'is-wrong' : 'meta'} />
     </div>
+    <Auto auto={d.auto} causes={d.last_check?.gate?.causes} />
     <div className="cols">
       <section className="card wide"><h2>Fix next, ranked by harm</h2>
         <ul className="fixes">{fix.map((f, i) => <li key={i}><button type="button" onClick={() => f.sql ? open(f.sql) : go('checks')}>
@@ -65,4 +72,17 @@ export function Overview({ d, size, go, open, all, checking, checkFail, bench })
       </div>
     </div>
   </>
+}
+
+/** The Lab testing each new build of labukDB by itself, and the causes triage found. */
+function Auto({ auto, causes }) {
+  if (!auto) return null
+  const l = auto.last
+  return <section className="card auto"><h2>Automatic testing <small className="meta">{auto.on ? 'on: each new mvn install of labukDB is tested' : 'off ("watch": false in lab.json)'}</small></h2>
+    {auto.due && <p className="is-warn">A new build is waiting; the Lab is testing it now or within 20 seconds.</p>}
+    {l ? <p><b className={l.ok ? 'is-right' : 'is-wrong'}>{l.ok ? 'PASS' : 'FAIL'}</b> · labukDB built {when(l.build)}, tested {when(l.at)} · {l.counts.pass} of {l.total} pass · {plural(l.findings, 'new fuzzing finding')} · report <code>data/reports/{l.file}</code></p>
+      : <p className="meta">No automatic run yet.</p>}
+    {causes && Object.keys(causes).length > 0 && <><h3>Likely causes of the failing tests, found by triage</h3>
+      <ul className="causes">{Object.entries(causes).map(([c, names]) => <li key={c}><b>{c}</b> <em className="count">{names.length}</em><small>{names.join(', ')}</small></li>)}</ul></>}
+  </section>
 }

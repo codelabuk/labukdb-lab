@@ -52,8 +52,20 @@ def timed(run):
 
 # ---------- SQL tests
 
+_log_from = 0  # where labukDB's log stood when the tests began, so the memory probe reads only this run's part
+
+
+def server_log():
+    try:
+        return lake.log().read_text("utf8", "replace")
+    except FileNotFoundError:
+        return ""
+
+
 def run_tests(c, recs=None, say=lambda text: None):
     """Every SQL test on labukDB. Returns one result per test, in file order."""
+    global _log_from
+    _log_from = len(server_log())
     out = []
     for i, r in enumerate(recs or records()):
         say(f"{i + 1}: {r.name}")
@@ -68,8 +80,66 @@ def run_tests(c, recs=None, say=lambda text: None):
 # ---------- probes
 
 def probe_memory(c, results):
-    held = int(lake.act(c, "memory"))
-    return held == 0, f"Arrow memory was not given back when the queries finished: {held:,} bytes still held" if held else f"All Arrow memory given back after {len(results)} queries"
+    """Two places memory can stay behind: the server's own allocator, read with labukDB's "memory" action, and each query's own
+    allocator, which labukDB closes when the query ends. Closing one that still holds memory throws "Memory was leaked", which labukDB
+    prints to its log, often attached to another error, so the client never hears of it."""
+    held = lake.memory(c)
+    leaks = re.findall(r"Memory was leaked by query\. Memory leaked: \((\d+)\)", server_log()[_log_from:])
+    if held or leaks:
+        parts = ([f"{held:,} bytes still held by the server's allocator"] if held else []) + \
+                ([f"{len(leaks)} quer{'ies' if len(leaks) != 1 else 'y'} leaked memory ({', '.join(f'{int(n):,} bytes' for n in leaks[:5])}), "
+                  f"seen in labukDB's log {lake.log()}"] if leaks else [])
+        return False, "Arrow memory was not given back: " + "; ".join(parts)
+    return True, f"All Arrow memory given back after {len(results)} queries, and no query leaked memory"
+
+
+def probe_text(c, results):
+    """labukDB's "sql" action answers with SqlResult: every value as text, cut out of the table labukDB prints. sample_edges holds the
+    values that cannot survive that: " | " inside a value, the word NULL, a real NULL, empty text, spaces around text. The raw reply is
+    read, before the Lab turns any text into a number or NULL."""
+    try:
+        raw = lake.result(c, "SELECT id, txt FROM sample_edges")
+    except lake.Trouble as e:
+        return False, f"Reading sample_edges failed: {str(e)[:200]}"
+    rows = {r[0]: r for r in raw["rows"] or [] if r}
+    width = len(raw["columnNames"] or [])
+    got = lambda i: (rows[i][1] if len(rows[i]) == width else rows[i][1:]) if i in rows and len(rows[i]) > 1 else "(missing)"
+    lost = []
+    if width != 2:
+        lost.append(f"the answer has {width} column names for 2 columns")
+    if got("1") != "a | b":
+        lost.append(f"\"a | b\" came back as {got('1')!r}, cut at the separator")
+    if got("2") == got("3"):
+        lost.append(f"the word NULL and a real NULL both come back as {got('2')!r}")
+    if got("4") != "":
+        lost.append(f"empty text came back as {got('4')!r}" + (", dropped from its row" if got("4") == "(missing)" else ""))
+    if got("5") != "  spaced  ":
+        lost.append(f"\"  spaced  \" came back as {got('5')!r}")
+    if lost:
+        return False, "SQL answers over Flight lose values: " + "; ".join(lost) + ". Each value is sent as text, with no column types."
+    return True, "Every edge value of sample_edges came back as it is stored"
+
+
+def probe_address(c, results):
+    """Bug #11: labukDB's server should listen on this machine only unless told otherwise. The Lab starts it without an address, so
+    this is its default. Read from its own start-up line, then checked by trying to connect from this machine's network address."""
+    import socket
+    said = lake.listening()
+    if not said:
+        return None, "Skipped: labukDB's start-up line was not found in its log"
+    host = re.match(r"\w[\w+]*://\[?([^\]/]+?)\]?:\d+$", said)
+    host = host[1] if host else said
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        return False, f"labukDB listens on {said} by default, so other machines can reach it"
+    try:
+        mine = next(a[4][0] for a in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET) if not a[4][0].startswith("127."))
+    except (StopIteration, OSError):
+        return True, f"labukDB listens on {said} by default (this machine has no network address to try it from)"
+    try:
+        socket.create_connection((mine, lake.PORT), timeout=1).close()
+        return False, f"labukDB says it listens on {said}, but it answered on this machine's network address {mine}"
+    except OSError:
+        return True, f"labukDB listens on {said} by default, and does not answer on this machine's network address {mine}"
 
 
 def probe_names(c, results):
@@ -94,7 +164,7 @@ def probe_pruning(c, results):
     need = {"sample_concepts": {"grp", "slug"}, "sample_mastery": {"slug", "answers"}}
     if not (lake.LABUKDB / "labuk-watch.jar").exists():
         return None, "Skipped: the Java agent is not built (mvn package in server)"
-    raw = json.loads(lake.act(c, "trace", sql=sql))
+    raw = json.loads(lake.act(c, "lab.trace", sql=sql))
     if raw.get("error"):
         return False, f"The query failed: {raw['error']}"
     extra = {}
@@ -120,7 +190,7 @@ def probe_big_join(c, results):
         _, _, trouble = timed(lambda: lake.ask(c, f"SELECT COUNT(id) AS n, SUM(page) AS p, SUM(book_id) AS b, MAX(score) AS s, MIN(slug) AS m FROM {t}"))
         if trouble:
             return False, f"Reading all of {t} to fill the cache failed: {trouble[:300]}"
-    held = int(lake.act(c, "memory")) / 1048576
+    held = lake.memory(c) / 1048576
     for turn in range(4):
         _, _, trouble = timed(lambda: lake.ask(c, sql))
         if trouble:
@@ -134,6 +204,8 @@ def probe_big_join(c, results):
 # name, function, heavy (only with --heavy: it takes long or needs the big tables)
 PROBES = [
     ("Memory given back", probe_memory, False),
+    ("Listens on this machine only by default", probe_address, False),
+    ("SQL answers over Flight keep every value", probe_text, False),
     ("Joined columns keep their table name", probe_names, False),
     ("Plain functions are called aggregates in errors", probe_errors, False),
     ("A join reads only the columns it uses", probe_pruning, False),

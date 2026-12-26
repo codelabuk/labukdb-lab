@@ -13,7 +13,7 @@ from . import slt
 from .suite import kind, timed
 
 # The sample tables' columns and the keys they can be joined on.
-COLUMNS = {f"sample_{n}": dict(c) for n, (c, _, _) in lake.TABLES.items()}
+COLUMNS = {f"sample_{n}": dict(c) for n, (c, _, _) in lake.TABLES.items() if n != "nothing"}  # an empty table has no values to pick
 JOINS = [("sample_concepts", "sample_mastery", ["slug"]), ("sample_concepts", "sample_page_concepts", ["slug"]),
          ("sample_concepts", "sample_card_topics", ["slug"]), ("sample_reading_log", "sample_page_concepts", ["book_id", "page"]),
          ("sample_card_topics", "sample_learning_events", None)]  # card_id = ref
@@ -32,6 +32,19 @@ class Maker:
         v = self.rand.choice(self.values[(table, col)] or [0])
         return f"'{v}'" if isinstance(v, str) else repr(v)
 
+    def edge(self, table, col):
+        """A literal of the wrong kind or at an edge, where engines tend to slip: (literal, what it tests)."""
+        v, kind_ = self.rand.choice(self.values[(table, col)] or [0]), COLUMNS[table][col]
+        if kind_ == "double":
+            return self.rand.choice([(str(int(v)) if isinstance(v, (int, float)) else "1", "whole number vs decimal column"),
+                                     ("0", "whole number vs decimal column"), ("1", "whole number vs decimal column"), ("-1", "negative number")])
+        if kind_ == "long":
+            return self.rand.choice([(f"{v}.5", "decimal vs whole-number column"), (f"{v}.0", "decimal vs whole-number column"),
+                                     ("0", "zero"), ("-1", "negative number")])
+        v = str(v)
+        return self.rand.choice([("''", "empty text"), (f"'{v.upper()}'" if v.upper() != v else f"'{v.lower()}'", "other letter case"),
+                                 (f"'{v} '", "trailing space")])
+
     def predicate(self, sources):
         alias, table = self.rand.choice(sources)
         col, kind_ = self.rand.choice(list(COLUMNS[table].items()))
@@ -40,10 +53,21 @@ class Maker:
         if kind_ == "string" and roll < .2:
             v = self.rand.choice(self.values[(table, col)] or ["a"])
             return f"{ref} LIKE '{v[:max(1, len(v) // 2)]}%'", "like"
+        edgy = self.rand.random() < .35  # about a third of conditions use a literal of the wrong kind or at an edge
         if roll < .35:
-            items = sorted({self.literal(table, col) for _ in range(3)})
-            return f"{ref} IN ({', '.join(items)})", "in"
+            items, tags = set(), {"in"}
+            for _ in range(3):
+                if edgy and not items:
+                    lit, tag = self.edge(table, col)
+                    items.add(lit)
+                    tags.add(tag)
+                else:
+                    items.add(self.literal(table, col))
+            return f"{ref} IN ({', '.join(sorted(items))})", tuple(sorted(tags))
         op = self.rand.choice(OPS)
+        if edgy:
+            lit, tag = self.edge(table, col)
+            return f"{ref} {op} {lit}", (f"compare {op}", tag)
         return f"{ref} {op} {self.literal(table, col)}", f"compare {op}"
 
     def make(self):
@@ -110,7 +134,7 @@ def render(p):
 
 def features(p):
     """What a query uses, to tell one finding from another."""
-    out = set(p["features"]) | {f for _, f in p["where"]} | {f for _, _, f in p["select"] if f}
+    out = set(p["features"]) | {t for _, f in p["where"] for t in (f if isinstance(f, tuple) else (f,))} | {f for _, _, f in p["select"] if f}
     out |= {k for k in ("distinct", "having", "offset") if p.get(k)}
     if p.get("group"):
         out.add("group by")
@@ -205,7 +229,8 @@ def shrink(p, judge, verdict):
 def run(c, duck, con, sqlite_ask, count=200, seed=None, say=lambda text: None):
     """count random queries. Returns findings, one per distinct kind of failure, and how the others went."""
     seed = random.randrange(1_000_000) if seed is None else seed
-    maker, judge = Maker(duck, seed), Judge(c, duck, con, sqlite_ask)
+    from .triage import Triage
+    maker, judge, why = Maker(duck, seed), Judge(c, duck, con, sqlite_ask), Triage(c, duck, con, sqlite_ask)
     seen, findings, tally = set(), [], {"ok": 0, "skip": 0, "unsupported": 0, "wrong": 0, "crash": 0}
     for i in range(count):
         p = maker.make()
@@ -218,7 +243,7 @@ def run(c, duck, con, sqlite_ask, count=200, seed=None, say=lambda text: None):
                 seen.add(key)
                 v, what, mine, ref = judge(render(small))
                 findings.append({"verdict": v, "sql": render(small), "what": what, "features": sorted(features(small)), "from": render(p),
-                                 "expected": ref, "got": mine, "columns": judge.names})
+                                 "expected": ref, "got": mine, "columns": judge.names, "triage": why(render(small), what)})
                 say(f"query {i + 1}: {v}: {render(small)}")
     return {"seed": seed, "count": count, "tally": tally, "findings": findings}
 

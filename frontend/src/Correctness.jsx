@@ -21,7 +21,7 @@ export function Correctness({ d, reload, open, explain, check, checking, checkFa
     </Head>
     {(checkFail || fail) && <p className="bad" role="alert">{checkFail || fail}</p>}
     {d.last_check?.leaked > 0 && <p className="bad">{num(d.last_check.leaked)} bytes of memory were not given back.</p>}
-    <Gate d={d} />
+    <Gate d={d} reload={reload} />
     <div className="filters" role="group" aria-label="Show">{[['all', `All ${list.length}`], ['w', `✗ Wrong ${count('w')}`], ['c', `! Crash ${count('c')}`], ['u', `○ Unsupported ${count('u')}`], ['p', `✓ Passed ${count('p')}`]].map(([k, text]) =>
       <button key={k} type="button" aria-pressed={k === filter} onClick={() => setFilter(k)}>{text}</button>)}</div>
     <div className="cols">
@@ -36,6 +36,7 @@ export function Correctness({ d, reload, open, explain, check, checking, checkFa
         {sel.uses && <p className="meta">Exercises: {sel.uses}</p>}
         <pre>{sel.sql}</pre>
         {sel.q?.what && <p className="bad">{sel.q.what}</p>}
+        {sel.q?.triage && <p className="triage"><b>Likely cause: {sel.q.triage.cause}.</b> {sel.q.triage.summary}</p>}
         {sel.s === 'w' && issue && <dl><dt>labukDB</dt><dd>{issue.labukdb.slice(0, 300)}</dd><dt>Expected</dt><dd>{issue.sqlite.slice(0, 300)}</dd></dl>}
         {sel.q && <p className="meta">{plural(sel.q.rows, 'row')} expected · {sel.q.ms} ms on labukDB</p>}
         <div className="actions"><button type="button" className="btn main" onClick={() => open(sel.sql)}>Open in Workbench</button>
@@ -55,11 +56,12 @@ export function Correctness({ d, reload, open, explain, check, checking, checkFa
   </>
 }
 
-const CMD = 'python -m labukdb_lab.test'
 
 /** The verdict on the last run: worse than the baseline or not. The same verdict the test command gives. */
-function Gate({ d }) {
-  const g = d.last_check?.gate, b = d.baseline
+function Gate({ d, reload }) {
+  const g = d.last_check?.gate, b = d.baseline, job = useJob(reload), [size, setSize] = useState('100k')
+  const accept = () => window.confirm('Make this build of labukDB the baseline? Every later run is judged against what it does now: '
+    + 'its wrong answers and crashes stop counting as new, and its benchmark times become the speed bar.') && job.run('/lab/accept', { bench: size || null })
   if (!d.last_check) return null
   if (!g) return <p className="meta">This run was made before runs were judged against a baseline. Run the tests again.</p>
   return <section className={`card gate ${g.ok ? 'ok' : 'no'}`} role="status" aria-label="Verdict">
@@ -67,8 +69,17 @@ function Gate({ d }) {
     <div><p>{g.ok ? 'Nothing is worse than the baseline' : `${plural(g.fail.length, 'thing')} worse than the baseline`}{b ? `, accepted ${b.at} with ${b.tests} tests` : ''}.
       {' '}{g.counts.pass} of {g.total} pass · {g.counts.wrong} wrong · {g.counts.crash} {g.counts.crash === 1 ? 'crash' : 'crashes'} · {g.counts.unsupported} not supported.</p>
       {g.fail.length > 0 && <ul>{g.fail.map(x => <li key={x}>{x}</li>)}</ul>}
-      {g.better.length > 0 && <p className="is-right">Better: {g.better.join('; ')}. Accept it with <code>{CMD} --update-baseline</code>.</p>}
+      {g.better.length > 0 && <p className="is-right">Better: {g.better.join('; ')}.</p>}
       {g.new.length > 0 && <p className="meta">{plural(g.new.length, 'new test')} failing, not judged until accepted into the baseline.</p>}
+      <div className="actions">
+        <label className="field">Benchmark <select value={size} onChange={e => setSize(e.target.value)} disabled={job.busy}>
+          <option value="100k">100,000 rows, 3 runs</option><option value="10k">10,000 rows, 3 runs</option><option value="1m">1,000,000 rows, 3 runs</option>
+          <option value="">Keep the baseline's times</option></select></label>
+        <button type="button" className="btn" disabled={job.busy} onClick={accept}>{job.busy ? 'Accepting…' : 'Accept this build as the baseline'}</button>
+      </div>
+      {job.busy && <p className="meta" role="status">{job.job.step}</p>}
+      {job.job?.state === 'failed' && <p className="bad">{job.job.step}</p>}
+      {job.job?.state === 'done' && <p className="is-right">Baseline written ({job.job.accept?.baseline?.tests} tests). Commit <code>tests/baseline.json</code> to keep it.</p>}
     </div>
   </section>
 }
@@ -80,13 +91,14 @@ const Probes = ({ probes }) => <section className="card wide"><h2>Probes <small 
 
 /** Random queries compared with DuckDB and SQLite, to find what no test asks. */
 function Fuzz({ reload, open }) {
-  const [count, setCount] = useState(200), [seed, setSeed] = useState(''), job = useJob(reload), r = job.job?.fuzz
+  const [count, setCount] = useState(200), [seed, setSeed] = useState(''), [keep, setKeep] = useState(false), job = useJob(reload), r = job.job?.fuzz
   return <section className="card stack-2"><h2>Fuzzing</h2>
     <p className="meta">Random queries on the sample tables, compared with DuckDB and SQLite. The same seed makes the same queries.</p>
     <div className="actions">
       <label className="field">Queries <input type="number" min="10" max="2000" step="50" value={count} onChange={e => setCount(+e.target.value)} /></label>
       <label className="field">Seed <input inputMode="numeric" placeholder="random" value={seed} onChange={e => setSeed(e.target.value.replace(/\D/g, ''))} /></label>
-      <button type="button" className="btn main" disabled={job.busy} onClick={() => job.run('/lab/fuzz', { count, seed: seed === '' ? null : +seed })}>{job.busy ? 'Fuzzing…' : 'Fuzz labukDB'}</button>
+      <label className="field check"><input type="checkbox" checked={keep} onChange={e => setKeep(e.target.checked)} /> Keep findings as tests</label>
+      <button type="button" className="btn main" disabled={job.busy} onClick={() => job.run('/lab/fuzz', { count, seed: seed === '' ? null : +seed, save: keep })}>{job.busy ? 'Fuzzing…' : 'Fuzz labukDB'}</button>
     </div>
     {job.busy && <p className="meta" role="status">{job.job.step}</p>}
     {job.job?.state === 'failed' && <p className="bad">{job.job.step}</p>}
@@ -95,7 +107,7 @@ function Fuzz({ reload, open }) {
       {r.findings.length > 0 ? <ul className="issues">{r.findings.map(f => <li key={f.sql}><b>{f.verdict === 'wrong' ? '✗' : '!'} {f.features.join(', ')}</b><p>{f.what}</p><code>{f.sql}</code>
         <div className="actions"><button type="button" className="btn small" onClick={() => open(f.sql)}>Open in Workbench</button></div></li>)}</ul>
         : <p className="meta">No new kind of failure found.</p>}
-      <p className="meta">Each finding is also an issue below. To keep them as tests: <code>{CMD} --fuzz {r.count} --seed {r.seed} --save</code></p>
+      <p className="meta">Each finding is also an issue below.{r.saved != null ? ` ${plural(r.saved, 'new test')} added to tests/sql/found.slt.` : ' Tick "Keep findings as tests" to add them to tests/sql/found.slt.'}</p>
     </>}
   </section>
 }

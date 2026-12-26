@@ -56,7 +56,8 @@ disagreed says so in an `# answers:` line.
 
 | Probe | Passes when |
 |---|---|
-| Memory given back | No Arrow memory is held after all the SQL tests. Never allowed to fail, whatever the baseline says |
+| Memory given back | labukDB's `memory` action reports nothing held after the SQL tests, and labukDB's log shows no query that leaked memory. Each query has its own allocator, closed when it ends; a leak there throws "Memory was leaked", which labukDB only prints, often attached to another error. Never allowed to fail, whatever the baseline says |
+| Listens on this machine only by default | labukDB's server, started without an address, says it listens on 127.0.0.1 and does not answer on this machine's network address (bug #11) |
 | Joined columns keep their table name | A join's columns come back as `slug`, not `c.slug` |
 | Plain functions are called aggregates in errors | No refusal calls UPPER, ROUND, COALESCE and the like an "aggregate function" |
 | A join reads only the columns it uses | The Java agent sees each Parquet read ask only for the columns the query needs |
@@ -68,6 +69,10 @@ The fuzzer builds random queries from parts: columns, filters (`=`, `<>`, `<`, `
 `COUNT`/`SUM`/`MIN`/`MAX`/`AVG`, `HAVING`, `DISTINCT`, inner and left joins, `ORDER BY` every output column, `LIMIT` and `OFFSET`. It
 uses values taken from the tables, so filters match rows.
 
+About a third of the conditions use a literal of the wrong kind or at an edge on purpose, since that is where engines slip: a whole
+number against a decimal column (`score > 0`), a decimal against a whole-number column (`pages = 3.5`), zero, a negative number, empty
+text, text in another letter case, or with a trailing space. Such findings carry a feature like "whole number vs decimal column".
+
 - A query is judged only when DuckDB and SQLite agree. Otherwise it counts as "without a reference".
 - Answers are compared by position, not by column name: names are the SQL tests' job.
 - Differences only in where NULLs sort are skipped, since the standard leaves that to each engine.
@@ -76,6 +81,22 @@ uses values taken from the tables, so filters match rows.
 
 `--save` adds the findings to `tests/sql/found.slt` with DuckDB and SQLite's answer, which makes them permanent tests. Check each answer
 before you trust it.
+
+### Triage: why a test fails
+
+A failing test says what is wrong, not why. For each wrong answer or crash, and each fuzzing finding, the Lab tries changed versions of
+the query and reports which change makes labukDB's answer right. Each changed query is judged by DuckDB and SQLite, like a fuzzed one.
+
+- **One change at a time:** whole numbers written as decimals (`1` as `1.0`), and without OFFSET, LIMIT, HAVING, `DISTINCT` inside an
+  aggregate, `SELECT DISTINCT`, LEFT (as a plain JOIN), ORDER BY, or WHERE. The first change that gives the right answer is the likely cause.
+- **Each condition alone:** every simple condition of the WHERE and HAVING is run on its own table (`SELECT score FROM sample_mastery
+  WHERE score > 0`). A condition that is wrong on its own, and right once its number has a decimal point, points to the comparison itself.
+- **Patterns:** no row where an aggregate without GROUP BY must give one; only 0 where NULL is right; values right but names different;
+  a column that is only in ORDER BY added to the answer.
+
+The causes are grouped, biggest first, in the command's output, on the Overview page and in each report, for example
+"a whole number compared with a decimal column (4): …". Click a failing test on the Correctness page to see its own triage.
+Triage works on the text of the query with simple patterns, so it suits short queries. When nothing can be judged it says "unclear".
 
 ## How a test result is classed
 
@@ -97,7 +118,8 @@ than the baseline:**
 2. A test in the baseline is no longer in `tests/sql`.
 3. A probe that passed or was not measured in the baseline now fails. The memory probe fails the run every time.
 4. With `--bench`, a query is more than 50% slower than the baseline **and** at least 5 ms slower. A query that looks slower is run
-   again, and the faster time counts, because one machine is noisy.
+   again, and the faster time counts, because one machine is noisy. The baseline's own times are the median of three runs, made by
+   `--update-baseline --bench`, so one unusually fast run cannot set the bar.
 
 These do not fail a run, but are reported:
 
@@ -119,11 +141,26 @@ Exit codes: `0` passed, `1` something got worse, `2` the tests could not run (fo
 | Keep the fuzzer's findings as tests | add `--save` |
 | Check speed too | `python -m labukdb_lab.test --bench 100k` |
 | Include the million-row probe | add `--heavy` |
-| Accept the current results as the new bar | add `--update-baseline` |
-| See every failing test | add `-v` |
+| Accept the current results as the new bar | add `--update-baseline`, or **Accept this build as the baseline** on the Correctness page |
+| Keep the fuzzer's findings as tests, from the page | tick **Keep findings as tests** in the Fuzzing panel |
+| See every failing test, with its triage | add `-v` |
+| Test each new build by itself | `python -m labukdb_lab.test --watch` |
 | Get a report for a script or CI | add `--json report.json` |
 
 The command starts its own labukDB on port 9450 (set `LABUKDB_LAB_PORT` to change it), so it can run while the web page is open.
+
+## Automatic runs on each new build
+
+When `mvn install` in labukDB makes a new server jar (`labukdb-server-app/target/labukdb-server-app.jar`), the Lab notices within
+20 seconds of it being written. It stops labukDB, starts it again from the new jar, then runs the SQL tests, probes, triage and 200
+fuzzed queries with seed 1 (the same queries for every build). Nothing of the Lab is rebuilt, since it keeps no copy of labukDB. It also
+tests a build no report covers yet.
+
+- The web Lab does this in the background while it is open. The Overview page shows the last automatic run and the likely causes.
+- Without the web Lab, run `python -m labukdb_lab.test --watch` and leave it open. Ctrl+C stops it.
+- Each run writes `data/reports/<date-time>.md` for a person to read and `.json` for scripts. `data/reports/last.json` is the latest.
+- An automatic run never changes the baseline and never saves fuzzing findings as tests: accepting results stays a person's decision.
+- Turn it off with `"watch": false` in `lab.json`, or `LABUKDB_LAB_WATCH=0`.
 
 **After fixing a bug in labukDB:** rebuild labukDB (see the README), run the tests, check that the fixed test shows under "Better",
 then run again with `--update-baseline` and commit `tests/baseline.json` with the fix's commit noted in the message.

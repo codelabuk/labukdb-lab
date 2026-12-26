@@ -292,3 +292,86 @@ Concept 9	0
 Concept 10	1
 Concept 11	2
 Concept 12	3
+
+# name: LEFT JOIN with USING
+# uses: LEFT JOIN, USING
+# columns: slug|answers
+query TI nosort
+SELECT slug, answers FROM sample_concepts LEFT JOIN sample_mastery USING (slug) ORDER BY slug
+----
+concept-1	0
+concept-10	1
+concept-11	2
+concept-12	3
+concept-2	1
+concept-3	2
+concept-4	3
+concept-5	0
+concept-6	1
+concept-7	2
+concept-8	3
+concept-9	0
+
+# name: Join with an empty table
+# uses: JOIN, empty side
+# columns: slug
+query T rowsort
+SELECT c.slug FROM sample_concepts c JOIN sample_nothing n ON n.slug = c.slug
+----
+
+# name: LEFT JOIN to an empty table
+# uses: LEFT JOIN, empty side
+# columns: slug|answers
+query TT nosort
+SELECT c.slug, n.answers FROM sample_concepts c LEFT JOIN sample_nothing n ON n.slug = c.slug ORDER BY c.slug
+----
+concept-1	NULL
+concept-10	NULL
+concept-11	NULL
+concept-12	NULL
+concept-2	NULL
+concept-3	NULL
+concept-4	NULL
+concept-5	NULL
+concept-6	NULL
+concept-7	NULL
+concept-8	NULL
+concept-9	NULL
+
+# name: RIGHT JOIN from an empty table
+# uses: RIGHT JOIN, empty side
+# columns: slug|pages
+query TI nosort
+SELECT n.slug, c.pages FROM sample_nothing n RIGHT JOIN sample_concepts c ON n.slug = c.slug ORDER BY c.pages
+----
+NULL	0
+NULL	10
+NULL	20
+NULL	30
+NULL	40
+NULL	50
+NULL	60
+NULL	70
+NULL	80
+NULL	90
+NULL	100
+NULL	110
+
+# name: FULL JOIN with an empty table
+# uses: FULL JOIN, empty side
+# columns: concept|other
+query TT nosort
+SELECT c.slug AS concept, n.slug AS other FROM sample_concepts c FULL JOIN sample_nothing n ON c.slug = n.slug ORDER BY c.slug
+----
+concept-1	NULL
+concept-10	NULL
+concept-11	NULL
+concept-12	NULL
+concept-2	NULL
+concept-3	NULL
+concept-4	NULL
+concept-5	NULL
+concept-6	NULL
+concept-7	NULL
+concept-8	NULL
+concept-9	NULL

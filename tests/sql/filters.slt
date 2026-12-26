@@ -184,3 +184,36 @@ concept-9
 concept-10
 concept-11
 concept-12
+
+# name: Decimal column against a whole number
+# uses: comparing a double with an integer literal
+# columns: slug|score
+query TR rowsort
+SELECT slug, score FROM sample_mastery WHERE score > 0
+----
+concept-2	0.0833333333333
+concept-3	0.166666666667
+concept-4	0.25
+concept-6	0.416666666667
+concept-7	0.5
+concept-8	0.583333333333
+concept-10	0.75
+concept-11	0.833333333333
+concept-12	0.916666666667
+
+# name: Decimal column equal to a whole number
+# uses: comparing a double with an integer literal
+# columns: day|correct
+query TR rowsort
+SELECT day, correct FROM sample_daily WHERE correct = 1
+----
+2026-01-03	1
+
+# name: Decimal column in a list of whole numbers
+# uses: IN with integer literals on a double
+# columns: day|correct
+query TR rowsort
+SELECT day, correct FROM sample_daily WHERE correct IN (1, 2)
+----
+2026-01-03	1
+2026-01-05	2

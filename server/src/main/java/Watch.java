@@ -20,11 +20,23 @@ import static net.bytebuddy.matcher.ElementMatchers.named;
 import static net.bytebuddy.matcher.ElementMatchers.nameStartsWith;
 import static net.bytebuddy.matcher.ElementMatchers.not;
 import static net.bytebuddy.matcher.ElementMatchers.returns;
+import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
 
 /**
  * Writes down what labukDB does while it answers one query, without any change to labukDB: which operator ran, when, on which
  * Arrow tables, and from where in the code. Any method of its execution package that returns a table is seen, so new operators
  * show up by themselves. It does nothing until a query is traced.
+ *
+ * The Lab runs labukDB's own Flight server (LabukDbServerApp) with this agent attached. labukDB's actions and replies are left as they
+ * are; the agent only adds two actions of its own, named "lab." so they cannot be mistaken for labukDB's:
+ * <ul>
+ *   <li>"lab.trace": runs SQL through labukDB's own LabukDbCli.runSql, the same call as labukDB's "sql" action, and answers with what
+ *       was seen, the result as labukDB's SqlResult JSON under "answer".</li>
+ *   <li>"lab.error": the class and message of the last exception thrown out of LabukDbCli.runSql. labukDB's server sends an
+ *       IllegalArgumentException or IllegalStateException as INVALID_ARGUMENT with the message alone, so the Lab asks for the class here
+ *       to tell a refusal from a crash.</li>
+ * </ul>
+ * With the agent argument "stdin" the server also stops when its standard input closes, so it never outlives the Lab that started it.
  */
 public class Watch {
     private static final String ROOT = "org.apache.arrow.vector.VectorSchemaRoot", CORE = "com.labuk.labukdb.core.", CLI = "com.labuk.labukdb.cli.QueryCommand";
@@ -49,9 +61,25 @@ public class Watch {
     private static final ThreadLocal<ArrayDeque<Step>> stack = ThreadLocal.withInitial(ArrayDeque::new);
     private static ArrayDeque<Step> caller;
     private static long began, peak;
+    public static volatile String lastError; // public: the advice is copied into labukDB's class, which reads it from there
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     public static void premain(String args, Instrumentation jvm) {
+        if ("stdin".equals(args)) {
+            Thread stdin = new Thread(() -> {
+                try {
+                    while (System.in.read() != -1) { }
+                } catch (Exception ignored) { }
+                System.exit(0); // labukDB's own shutdown hook closes the server
+            }, "lab-stdin");
+            stdin.setDaemon(true);
+            stdin.start();
+        }
         new AgentBuilder.Default()
+                .type(named("com.labuk.labukdb.serverapp.MaintenanceFlightProducer"))
+                .transform((b, t, l, m, d) -> b.visit(Advice.to(Actions.class).on(named("doAction"))))
+                .type(named("com.labuk.labukdb.cli.LabukDbCli"))
+                .transform((b, t, l, m, d) -> b.visit(Advice.to(Failed.class).on(named("runSql").and(takesArguments(2)))))
                 .type(nameStartsWith(CORE + "execution.").and(not(nameContains("$"))))
                 .transform((b, t, l, m, d) -> b.visit(Advice.to(Around.class).on(returns(named(ROOT)))))
                 .type(named(CORE + "decode.ParquetToArrowReader"))
@@ -65,6 +93,51 @@ public class Watch {
                 .type(named(CORE + "logical.LogicalPlanExecutor"))
                 .transform((b, t, l, m, d) -> b.visit(Advice.to(Around.class).on(named("resolve").or(named("resolveJoin")))))
                 .installOn(jvm);
+    }
+
+    /** The agent's own "lab." actions; every other action goes to labukDB unchanged. */
+    public static class Actions {
+        @Advice.OnMethodEnter(skipOn = Advice.OnNonDefaultValue.class)
+        public static boolean enter(@Advice.Argument(1) Object action, @Advice.Argument(2) Object listener) {
+            return Watch.action(action, listener);
+        }
+    }
+
+    /** Notes the exception, if any, that LabukDbCli.runSql throws. Changes nothing. */
+    public static class Failed {
+        @Advice.OnMethodExit(onThrowable = Throwable.class)
+        public static void exit(@Advice.Thrown Throwable error) {
+            Watch.lastError = error == null ? null : error.getClass().getSimpleName() + ": " + error.getMessage();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    public static boolean action(Object a, Object l) {
+        org.apache.arrow.flight.Action action = (org.apache.arrow.flight.Action) a;
+        if (!action.getType().startsWith("lab.")) {
+            lastError = null; // so "lab.error" never reports a failure from an earlier action
+            return false;
+        }
+        var listener = (org.apache.arrow.flight.FlightProducer.StreamListener<org.apache.arrow.flight.Result>) l;
+        try {
+            String answer = switch (action.getType()) {
+                case "lab.trace" -> {
+                    var body = JSON.readTree(action.getBody());
+                    String sql = body.get("sql").asText();
+                    Long version = body.hasNonNull("version") ? body.get("version").asLong() : null;
+                    synchronized (Watch.class) {
+                        yield trace(JSON, () -> JSON.writeValueAsString(com.labuk.labukdb.cli.LabukDbCli.runSql(sql, version)));
+                    }
+                }
+                case "lab.error" -> JSON.writeValueAsString(java.util.Collections.singletonMap("error", lastError));
+                default -> throw new IllegalArgumentException("Unknown Lab action " + action.getType());
+            };
+            listener.onNext(new org.apache.arrow.flight.Result(answer.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            listener.onCompleted();
+        } catch (Throwable e) {
+            listener.onError(org.apache.arrow.flight.CallStatus.INTERNAL.withDescription(e.getClass().getSimpleName() + ": " + e.getMessage()).toRuntimeException());
+        }
+        return true;
     }
 
     public static class Around {

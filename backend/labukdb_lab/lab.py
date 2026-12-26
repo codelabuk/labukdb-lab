@@ -13,9 +13,9 @@ import uuid
 from contextlib import closing
 from decimal import Decimal
 
-from . import flow, fuzz as fuzzer, suite
+from . import flow, fuzz as fuzzer, suite, triage
 from . import engine as lake
-from .config import DATA, LABUKDB, LIBRARY
+from .config import DATA, LABUKDB, LIBRARY, SERVER_JAR, TESTS
 from .store import connect, rows
 from .suite import kind
 
@@ -44,11 +44,15 @@ BENCH = [
 KNOWN = [
     ("Large queries run out of memory once the decoded batch cache is full", "DecodedBatchCache keeps up to 256 MB counted by getBufferSize, but Arrow reserves more than that, and the process has 512 MB. With a full cache a join of a million rows failed 6 times out of 6; with an empty one, never."),
     ("ORDER BY with a small LIMIT sorts every row", "SortLimitOperator sorts all rows and then keeps a few. Keeping only the best few while reading would avoid it."),
-    ("SQL is not offered over Flight", "Only the command line tool runs SQL, so other programs have to read its printed text."),
-    ("The SQL parser is an optional dependency", "A project that adds labukDB gets NoClassDefFoundError until it adds jsqlparser itself."),
-    ("Appends and merges leave commitInfo empty", "The table history does not show what ran or when."),
-    ("The standard server listens on every network interface", "This app starts its own server on 127.0.0.1 instead."),
-    ("A sort without LIMIT loads everything into memory", "Read in SpillableSortExecutor.java, not reproduced."),
+    ("The server module cannot be used as a Maven dependency", "labukdb-server-app's shade plugin installs a dependency-reduced POM with every dependency removed, so a "
+     "project that depends on it gets no labukDB classes. createDependencyReducedPom=false in its pom.xml would fix it. Found 26 Dec, when the Lab "
+     "moved to labukDB's own server; the Lab now runs the shaded jar instead."),
+    ("The server hides crashes as bad requests", "MaintenanceFlightProducer sends an IllegalStateException, an engine fault such as \"Memory was leaked\", "
+     "as INVALID_ARGUMENT with the message alone, the same as a refused query. A client cannot tell a crash from \"not supported\". The Lab asks "
+     "its Java agent for the real exception class."),
+    ("The server cannot be stopped cleanly", "LabukDbServerApp has no stop action and does not watch its input, so a program that starts it, like "
+     "labuk-library, can only kill it, and labukDB's shutdown hook does not run on Windows. The Lab's agent stops it on a closed input."),
+    ("The SQL parser is an optional dependency", "A project that adds labukDB gets NoClassDefFoundError until it adds jsqlparser itself. docs/USAGE.md now says so (25 Dec), but the dependency is still optional."),
     ("Spilling is decided by the number of files, not their size", "Read in the code, not reproduced."),
     ("The decoded batch cache cannot be measured from outside", "The Lab's memory reading shows 0 MB after every benchmark table is decoded, so the cache's size is invisible and the out-of-memory probe cannot tell whether the cache was full."),
     ("There is no EXPLAIN ANALYZE", "labukDB cannot say how it ran a query, so this Lab watches it with a Java agent (Watch.java) to draw the steps."),
@@ -121,7 +125,10 @@ def sample():
         "page_concepts": [{"row_key": f"{s}:{b}:{p}", "slug": s, "book_id": b, "page": p} for s, b, p in pages],
         "concepts": [{"slug": s, "name": f"Concept {i + 1}", "grp": groups[i], "pages": 10 * i} for i, s in enumerate(slugs)],
         "daily": [{"day": d, "pages": 1 + i % 3, "answers": i, "correct": i / 2} for i, d in enumerate(days)],
-        "mastery": [{"slug": s, "pages_read": i % 3, "answers": i % 4, "score": i / 12 if i % 4 else None, "touched": int(i % 3 > 0)} for i, s in enumerate(slugs)]}
+        "mastery": [{"slug": s, "pages_read": i % 3, "answers": i % 4, "score": i / 12 if i % 4 else None, "touched": int(i % 3 > 0)} for i, s in enumerate(slugs)],
+        "edges": [{"id": i + 1, "txt": t, "n": n} for i, (t, n) in enumerate([("a | b", 1.5), ("NULL", None), (None, 0.0), ("", -2.0), ("  spaced  ", 1e-7),
+                                                                               ("12", 12.0), ("plain", 3.0)])],
+        "nothing": []}
 
 
 def made(name):
@@ -134,7 +141,7 @@ def ready(size=None, say=lambda text: None):
     before = len(lake.extra())
     if not all(made(f"sample_{n}") for n in lake.TABLES):
         for name, items in sample().items():
-            lay(f"sample_{name}", lake.TABLES[name][0], as_arrow(lake.TABLES[name][0], items))
+            lay(f"sample_{name}", lake.TABLES[name][0], as_arrow(lake.TABLES[name][0], items), 1 if items else 0)
     if size and not (made(f"lab_{size}") and made("lab_concepts")):
         import numpy as np
         import pyarrow as pa
@@ -297,11 +304,11 @@ def trace(sql):
         raise ValueError("Only SELECT queries can be run here.")
     ready()
     if not (LABUKDB / "labuk-watch.jar").exists():
-        raise lake.Trouble("the part that watches labukDB is not built yet. Close the Lab, run 'mvn package' in server and start it again")
+        raise lake.Trouble("the part that watches labukDB is not built yet. Close the Lab, run 'mvn package' in server (it builds the Java agent) and start it again")
     with lake._lock:
         c = lake.client()
         timed(lambda: lake.ask(c, sql))
-        out = {"labukdb": flow.labukdb(json.loads(lake.act(c, "trace", sql=sql)))}
+        out = {"labukdb": flow.labukdb(json.loads(lake.act(c, "lab.trace", sql=sql)))}
     try:
         duck = Duck(sql)
         duck.ask(sql)
@@ -333,7 +340,14 @@ def look():
         runs = {s: [r | {"results": json.loads(r["results"])} for r in rows(con, "select at, build, results from lab_runs where size=? order by at desc limit 2", s)] for s in SIZES}
         issues = [x | {"kind": kind(x["what"])} for x in rows(con, "select * from engine_issues order by last desc")]
         past = history(con)
-    return {"library": str(LIBRARY) if lake.library() else None, "tables": tables(), "duckdb": duck, "build": build(), "issues": issues, "known": [{"name": n, "what": w} for n, w in KNOWN], "sizes": SIZES, "runs": runs, "checks": checks(), "baseline": base_info()} | past
+    return {"library": str(LIBRARY) if lake.library() else None, "tables": tables(), "duckdb": duck, "build": build(), "issues": issues, "known": [{"name": n, "what": w} for n, w in KNOWN], "sizes": SIZES, "runs": runs, "checks": checks(), "baseline": base_info(), "auto": auto_info()} | past
+
+
+def auto_info():
+    """The last automatic run, and whether one is coming."""
+    from . import watch
+    from .config import WATCH
+    return {"on": WATCH, "last": watch.last(), "due": WATCH and bool(watch.due())}
 
 
 def base_info():
@@ -347,9 +361,10 @@ def when_built():
 
 
 def build():
-    """When the labukDB in use was built."""
-    jar = next((LABUKDB / "lib").glob("labukdb-core*.jar"), None)
-    return jar.stat().st_mtime if jar else None
+    """When the labukDB in use was built: the server jar the running server started from, or else the one on disk."""
+    if lake.started_from:
+        return lake.started_from
+    return SERVER_JAR.stat().st_mtime if SERVER_JAR.exists() else None
 
 
 def query(sql, compare):
@@ -400,15 +415,51 @@ def history(con):
     return {"last_check": last, "previous_check": before, "check_runs": counts}
 
 
+def recheck(c, say=lambda text: None):
+    """Queries typed in the Workbench and fuzzing findings stay issues until they are asked again. Each test run asks them again, judged
+    like a fuzzed query, and removes the ones labukDB now answers right. Returns the names of those removed."""
+    with connect() as con:
+        old = rows(con, "select id, name, sql from engine_issues where (name = 'Your query' or name like 'Fuzzing%') and sql != ''")
+    if not old:
+        return []
+    say(f"Asking {len(old)} earlier Workbench and fuzzing issues again")
+    gone = []
+    with connect() as tcon:
+        join_copy(tcon)
+        try:
+            judge = fuzzer.Judge(c, Duck(*[x["sql"] for x in old]), tcon, sqlite_ask)
+        except Exception:  # a table one of them used is gone: leave them as they are
+            return []
+        for x in old:
+            verdict, what, _, _ = judge(x["sql"])
+            # right now, or different only where NULLs sort, which the standard leaves to each engine
+            if verdict == "ok" or (verdict == "skip" and what.startswith("Only where NULLs")):
+                gone.append(x)
+    if gone:
+        with connect() as con:
+            con.executemany("delete from engine_issues where id is ? and name = ? and sql = ?", [(x["id"], x["name"], x["sql"]) for x in gone])
+    return [f"{x['name']}: {x['sql']}" for x in gone]
+
+
 def check(heavy=False, say=lambda text: None):
     """The SQL tests and the probes on labukDB, judged against the baseline. The web page and `python -m labukdb_lab.test` both run this."""
     ready()
     with lake._lock:
         c = lake.client()
         results = suite.run_tests(c, say=say)
-        leaked = int(lake.act(c, "memory"))
+        leaked = lake.memory(c)
         probes = suite.run_probes(c, results, heavy, say)
+        bad = [x for x in results if x["kind"] in ("wrong", "crash")]
+        if bad:  # why each one fails: the Lab tries changed versions of the query
+            say(f"Triage of {len(bad)} failing tests")
+            with connect() as tcon:
+                join_copy(tcon)
+                why = triage.Triage(c, Duck(*[x["sql"] for x in bad]), tcon, sqlite_ask)
+                for x in bad:
+                    x["triage"] = why(x["sql"], x["what"])
+        cleared = recheck(c, say)
     verdict = suite.gate(results, probes)
+    verdict["causes"] = triage.group([(x["name"], x.get("triage")) for x in results])
     with connect() as con:
         for x in results:
             settle(con, x["name"], x["sql"], x["what"], {"labukdb": (x["got"], 0, ""), "sqlite": (x["expected"], 0, "")})
@@ -419,7 +470,7 @@ def check(heavy=False, say=lambda text: None):
         out = [{k: v for k, v in x.items() if k not in ("got", "expected")} for x in results]
         con.execute("insert into check_runs(at, build, leaked, results, probes, gate) values(?,?,?,?,?,?)",
                     (time.time(), build(), leaked, json.dumps(out), json.dumps(probes), json.dumps(verdict)))
-    return {"questions": out, "leaked": leaked, "probes": probes, "gate": verdict, "results": results}
+    return {"questions": out, "leaked": leaked, "probes": probes, "gate": verdict, "results": results, "cleared": cleared}
 
 
 def fuzz(count=200, seed=None, say=lambda text: None):
@@ -482,3 +533,51 @@ def bench(size, say):
 def clear_issue(key):
     with connect() as con:
         con.execute("delete from engine_issues where id=?", (key,))
+
+
+# ---------- accepting a build, and keeping fuzzing findings: the web page and `python -m labukdb_lab.test` share these
+
+FOUND = TESTS / "sql" / "found.slt"
+
+
+def timings(size, say=lambda text: None, tell=lambda text: None):
+    """labukDB's time for each benchmark query, from a new benchmark run."""
+    tell(f"Benchmark at {SIZES[size]:,} rows...")
+    bench(size, say)
+    with connect() as con:
+        last = json.loads(con.execute("select results from lab_runs where size=? order by at desc limit 1", (size,)).fetchone()[0])
+    return {q["name"]: q["ms"]["labukdb"] for q in last}
+
+
+def median_timings(size, say=lambda text: None, tell=lambda text: None):
+    """The bar later runs are held to: the median of three runs, so one fast or slow run does not set it."""
+    three = []
+    for turn in range(3):
+        say(f"Benchmark run {turn + 1} of 3")
+        three.append(timings(size, say, tell))
+    mid = lambda xs: sorted(xs)[len(xs) // 2] if xs else None
+    return {q: mid([t[q] for t in three if t.get(q) is not None]) for q in three[0]}
+
+
+def accept(size=None, say=lambda text: None):
+    """Run the tests and probes (and the benchmark three times, when a size is given), then make what this build did the baseline:
+    the bar every later run is judged against. A person decides to do this; nothing in the Lab does it by itself."""
+    report = check(False, say)
+    timed_ = {size: median_timings(size, say)} if size else None
+    say("Writing the baseline")
+    suite.save_baseline(report["results"], report["probes"], build(), timed_)
+    verdict = suite.gate(report["results"], report["probes"], timed_) | {"causes": report["gate"].get("causes", {})}
+    return {"baseline": base_info(), "gate": verdict}
+
+
+def save_found(found):
+    """Each new finding as a test in tests/sql/found.slt, with DuckDB and SQLite's answer, unless that query is a test already."""
+    from . import slt
+    have = {r.sql for r in suite.records()}
+    new = [fuzzer.as_record(f, found["seed"]) for f in found["findings"] if f["sql"] not in have and f.get("expected") is not None]
+    if new:
+        head = "" if FOUND.exists() else ("# labukDB Lab tests found by the fuzzer. Each was a wrong answer or a crash when it was found.\n"
+                                          "# Check the answer before trusting it: it came from DuckDB and SQLite.\n\n")
+        with open(FOUND, "a", encoding="utf8", newline="\n") as f:
+            f.write(head + "\n".join(slt.write(r) for r in new) + "\n")
+    return len(new)

@@ -12,6 +12,7 @@
     <labukdb.version>0.1.0-SNAPSHOT</labukdb.version>
     <maven.compiler.release>17</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <byte-buddy.version>1.17.7</byte-buddy.version>
   </properties>
 
   <!-- Use the same library versions labukDB is built and tested with. -->
@@ -27,34 +28,31 @@
     </dependencies>
   </dependencyManagement>
 
-  <!-- labukdb-flight, not labukdb-server-app: the latter adds the 2 GB AWS SDK, which a local table never uses. -->
+  <!-- This builds only the Java agent (Watch.java). labukDB itself is not built or copied here: the Lab runs the server jar labukDB
+       ships, labukdb-server-app/target/labukdb-server-app.jar, with this agent attached. labukDB's modules are needed only to compile
+       the agent, so they are "provided": at run time the server jar has them. -->
   <dependencies>
-    <dependency>
-      <groupId>com.labuk</groupId>
-      <artifactId>labukdb-flight</artifactId>
-      <version>${labukdb.version}</version>
-    </dependency>
-    <!-- The SQL layer. Its cloud storage connectors are left out: the tables here are local. -->
     <dependency>
       <groupId>com.labuk</groupId>
       <artifactId>labukdb-cli</artifactId>
       <version>${labukdb.version}</version>
+      <scope>provided</scope>
       <exclusions>
         <exclusion><groupId>org.apache.hadoop</groupId><artifactId>hadoop-aws</artifactId></exclusion>
         <exclusion><groupId>org.apache.hadoop</groupId><artifactId>hadoop-azure</artifactId></exclusion>
       </exclusions>
     </dependency>
-    <!-- labukDB's parent marks the SQL parser optional, so it has to be asked for. -->
     <dependency>
-      <groupId>com.github.jsqlparser</groupId>
-      <artifactId>jsqlparser</artifactId>
-      <optional>false</optional>
+      <groupId>com.labuk</groupId>
+      <artifactId>labukdb-flight</artifactId>
+      <version>${labukdb.version}</version>
+      <scope>provided</scope>
     </dependency>
     <!-- Lets Watch.java see labukDB's operators run without changing labukDB. -->
     <dependency>
       <groupId>net.bytebuddy</groupId>
       <artifactId>byte-buddy</artifactId>
-      <version>1.17.7</version>
+      <version>${byte-buddy.version}</version>
     </dependency>
   </dependencies>
 
@@ -71,7 +69,7 @@
         <version>3.4.2</version>
         <configuration>
           <finalName>labuk-watch</finalName>
-          <archive><manifestEntries><Premain-Class>Watch</Premain-Class></manifestEntries></archive>
+          <archive><manifestEntries><Premain-Class>Watch</Premain-Class><Class-Path>lib/byte-buddy-${byte-buddy.version}.jar</Class-Path></manifestEntries></archive>
         </configuration>
       </plugin>
       <plugin>
@@ -84,6 +82,7 @@
             <goals><goal>copy-dependencies</goal></goals>
             <configuration>
               <includeScope>runtime</includeScope>
+              <includeArtifactIds>byte-buddy</includeArtifactIds>
               <outputDirectory>${project.build.directory}/lib</outputDirectory>
             </configuration>
           </execution>

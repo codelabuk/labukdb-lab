@@ -115,3 +115,29 @@ SELECT grp, n FROM (SELECT grp, COUNT(slug) AS n FROM sample_concepts GROUP BY g
 Python	2
 Spark	5
 Kafka	4
+
+# name: NOT IN an empty table
+# uses: NOT IN, empty side
+# columns: slug
+query T nosort
+SELECT slug FROM sample_concepts WHERE slug NOT IN (SELECT slug FROM sample_nothing) ORDER BY slug
+----
+concept-1
+concept-10
+concept-11
+concept-12
+concept-2
+concept-3
+concept-4
+concept-5
+concept-6
+concept-7
+concept-8
+concept-9
+
+# name: IN an empty table
+# uses: IN, empty side
+# columns: slug
+query T rowsort
+SELECT slug FROM sample_concepts WHERE slug IN (SELECT slug FROM sample_nothing)
+----

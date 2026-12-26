@@ -288,3 +288,10 @@ td.cell-diff { background: var(--chg-cell); font-weight: 600 }
 .cols > .stack-2 { flex: 2 1 320px }
 .field { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--soft) }
 .field input { width: 86px; padding: 6px 8px; border: 1px solid var(--line2); border-radius: var(--r); background: var(--panel); font-family: var(--mono) }
+.auto { margin-bottom: 16px }
+.auto h2 small { font-weight: 400; font-size: 13px }
+.causes { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px }
+.causes li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 14px }
+.causes small { flex-basis: 100%; color: var(--soft); font-size: 12.5px }
+.triage { margin: 0; padding: 8px 12px; border-radius: var(--r); background: color-mix(in srgb, var(--warn) 12%, transparent); font-size: 13.5px }
+.field.check { flex-direction: row; align-items: center; gap: 6px }

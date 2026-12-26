@@ -138,3 +138,11 @@ Spark	5
 Kafka	4
 Python	2
 R & D	1
+
+# name: Count an empty table
+# uses: COUNT, empty table
+# columns: n
+query I rowsort
+SELECT COUNT(slug) AS n FROM sample_nothing
+----
+0

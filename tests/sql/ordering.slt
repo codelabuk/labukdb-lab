@@ -98,3 +98,33 @@ SELECT slug, pages FROM sample_concepts ORDER BY pages LIMIT 0
 query T rowsort
 SELECT slug FROM sample_concepts LIMIT 0
 ----
+
+# name: Order by a column alias
+# uses: ORDER BY alias
+# columns: s|p
+query TI nosort
+SELECT slug AS s, pages AS p FROM sample_concepts ORDER BY s
+----
+concept-1	0
+concept-10	90
+concept-11	100
+concept-12	110
+concept-2	10
+concept-3	20
+concept-4	30
+concept-5	40
+concept-6	50
+concept-7	60
+concept-8	70
+concept-9	80
+
+# name: Order by a grouped column's alias
+# uses: ORDER BY alias, GROUP BY
+# columns: g|n
+query TI nosort
+SELECT grp AS g, COUNT(slug) AS n FROM sample_concepts GROUP BY grp ORDER BY g
+----
+Kafka	4
+Python	2
+R & D	1
+Spark	5

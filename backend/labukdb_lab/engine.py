@@ -8,7 +8,7 @@ import threading
 import time
 from urllib.parse import unquote
 
-from .config import DATA, LABUKDB, LIBRARY
+from .config import DATA, LABUKDB, LIBRARY, SERVER_JAR
 
 PORT = int(os.environ.get("LABUKDB_LAB_PORT", 9448))  # labuk-library's own server uses 9447; the test command uses 9450, so all can run at once
 
@@ -25,6 +25,10 @@ TABLES = {
     "concepts": ([("slug", "string"), ("name", "string"), ("grp", "string"), ("pages", "long")], "slug", None),
     "daily": ([("day", "string"), ("pages", "long"), ("answers", "long"), ("correct", "double")], "day", None),
     "mastery": ([("slug", "string"), ("pages_read", "long"), ("answers", "long"), ("score", "double"), ("touched", "long")], "slug", None),
+    # Text an answer sent as text can lose: the separator " | " inside a value, the word NULL, a real NULL, empty text, spaces.
+    "edges": ([("id", "long"), ("txt", "string"), ("n", "double")], "id", None),
+    # A table with no rows and no files: one side of a join is empty, the case labukDB's anyEmpty short cut handles (bug #3).
+    "nothing": ([("slug", "string"), ("answers", "long")], None, None),
 }
 _server = None
 _lock = threading.RLock()
@@ -75,34 +79,50 @@ def catalog():
 
 
 def client():
+    """A connection to labukDB's own Flight server (LabukDbServerApp, from the jar labukDB ships), started here if it is not running.
+    It runs with its default address, so the Lab also sees where it listens. The Java agent watches its operators for Explain, and
+    stops the server when the Lab exits."""
     import pyarrow.flight as flight
     global _server
-    if not (LABUKDB / "classes" / "LocalServer.class").exists() or not list((LABUKDB / "lib").glob("labukdb-cli*.jar")):
-        raise Trouble("labukDB needs to be built again. Run 'mvn package' in server (see README.md)")
+    if not SERVER_JAR.exists():
+        raise Trouble(f"labukDB's server jar is missing: {SERVER_JAR}. Run 'mvn install -DskipTests' in labukDB, "
+                      "or set server_jar in lab.json")
     if _server is None or _server.poll() is not None:
         home = DATA / "labukdb-home"
         (home / ".labukdb").mkdir(parents=True, exist_ok=True)
         catalog()
         out = open(log(), "w", encoding="utf8")
-        watch = LABUKDB / "labuk-watch.jar"  # sees labukDB's operators run
+        watch = LABUKDB / "labuk-watch.jar"  # sees labukDB's operators run; built by 'mvn package' in server
         # Arrow is on the classpath, so it is in the unnamed module: naming org.apache.arrow.memory.core only prints a warning.
+        global started_from
+        started_from = SERVER_JAR.stat().st_mtime
         _server = subprocess.Popen(
-            ["java", *([f"-javaagent:{watch}"] if watch.exists() else []), "--add-opens=java.base/java.nio=ALL-UNNAMED", "-Xmx512m",
-             f"-Duser.home={home}", "-cp", os.pathsep.join([str(LABUKDB / "classes"), str(LABUKDB / "lib" / "*")]),
-             "LocalServer", str(PORT)],
+            ["java", *([f"-javaagent:{watch}=stdin"] if watch.exists() else []), "--add-opens=java.base/java.nio=ALL-UNNAMED", "-Xmx512m",
+             f"-Duser.home={home}", "-jar", str(SERVER_JAR), str(PORT)],
             stdin=subprocess.PIPE, stdout=out, stderr=out, cwd=DATA)
-        for _ in range(120):
-            if "labukdb ready" in log().read_text("utf8", "replace"):
+        for _ in range(240):
+            if "labukdb listening on" in log().read_text("utf8", "replace"):
                 break
             if _server.poll() is not None:
                 raise Trouble(f"labukDB stopped while starting; see {log()}")
             time.sleep(0.25)
+        else:
+            raise Trouble(f"labukDB did not start within a minute; see {log()}")
     return flight.FlightClient(f"grpc://127.0.0.1:{PORT}")
+
+
+started_from = None  # when the server jar the running server started from was built
+
+
+def listening():
+    """The address labukDB said it listens on, from its own start-up line, such as grpc+tcp://127.0.0.1:9448."""
+    m = re.search(r"labukdb listening on (\S+)", log().read_text("utf8", "replace"))
+    return m[1] if m else None
 
 
 def stop():
     if _server and _server.poll() is None:
-        _server.stdin.close()
+        _server.stdin.close()  # the agent then exits, and labukDB's shutdown hook closes the server
         try:
             _server.wait(8)
         except subprocess.TimeoutExpired:
@@ -111,18 +131,37 @@ def stop():
 
 def said(e):
     """The useful part of a Flight error."""
-    return re.split(r"\. gRPC client debug context|\. Detail: ", str(e))[0].removeprefix("Flight returned internal error, with message: ")[:500]
+    text = re.split(r"\. gRPC client debug context|\. Detail: ", str(e))[0]
+    return re.sub(r"^Flight returned [\w ]+ error, with message: ", "", text)[:500]
 
 
 def act(c, kind, **body):
+    """One action. When labukDB's SQL fails, the agent says which exception it was: labukDB's server sends an IllegalArgumentException
+    or IllegalStateException with its message alone, and the Lab needs the class to tell a refusal from a crash."""
+    import pyarrow as pa
     import pyarrow.flight as flight
     try:
         return b"".join(r.body.to_pybytes() for r in c.do_action(flight.Action(kind, json.dumps(body).encode()), flight.FlightCallOptions(timeout=60))).decode("utf8")
     except flight.FlightTimedOutError as e:  # it is still busy with this one, so the next question gets a new server
         _server.kill()
         raise Trouble("No answer within a minute, so labukDB was stopped. It starts again by itself.") from e
-    except flight.FlightError as e:
-        raise Trouble(said(e)) from e
+    except (flight.FlightError, pa.ArrowException) as e:
+        message = said(e)
+        if kind in ("sql", "lab.trace"):
+            try:
+                real = json.loads(b"".join(r.body.to_pybytes() for r in c.do_action(flight.Action("lab.error", b"{}"))))["error"]
+                if real and message in real:
+                    message = real
+                elif real and not re.match(r"[\w.$]*(Exception|Error)\b", message):
+                    message = real
+            except Exception:  # no agent: keep labukDB's own message
+                pass
+        raise Trouble(message) from e
+
+
+def memory(c):
+    """Bytes held by the Flight server's Arrow allocator, from labukDB's "memory" action."""
+    return int(json.loads(act(c, "memory"))["allocatedBytes"])
 
 
 # ---------- asking
@@ -144,30 +183,29 @@ def plain(names):
     return [s if short.count(s) == 1 else n for n, s in zip(names, short)]
 
 
+def result(c, sql, version=None):
+    """labukDB's "sql" action: its SqlResult, {"columnNames": [...], "rows": [[text, ...], ...]}."""
+    body = {"sql": sql} | ({"version": version} if version is not None else {})
+    out = json.loads(act(c, "sql", **body))
+    if not isinstance(out, dict) or "rows" not in out:
+        raise Trouble("The answer could not be read: " + str(out)[:300])
+    return out
+
+
 def header(c, sql):
-    """The column names exactly as labukDB prints them."""
-    lines = act(c, "sql", sql=sql).replace("\r\n", "\n").rstrip("\n").split("\n")
-    at = next((i for i, l in enumerate(lines) if i and re.fullmatch(r"-{3,}", l)), None)
-    return lines[at - 1].split(" | ") if at else []
+    """The column names exactly as labukDB gives them."""
+    return result(c, sql)["columnNames"] or []
 
 
 def ask(c, sql, version=None):
-    """Run SQL in labukDB. Its command line tool prints a heading, a rule and the rows."""
-    body = {"sql": sql} | ({"version": version} if version is not None else {})
-    lines = act(c, "sql", **body).replace("\r\n", "\n").rstrip("\n").split("\n")
-    count = re.fullmatch(r"(\d+) row\(s\)", lines[-1])
-    at = next((i for i, l in enumerate(lines) if i and re.fullmatch(r"-{3,}", l)), None)
-    if not count or (at is None and int(count[1])):
-        raise Trouble("The answer could not be read: " + " ".join(lines)[:300])
-    if at is None:
-        return []
-    names, out = plain(lines[at - 1].split(" | ")), []
-    for l in lines[at + 1:at + 1 + int(count[1])]:
-        cells = l.split(" | ")
-        if len(cells) != len(names):
-            raise Trouble(f"A row has {len(cells)} values for {len(names)} columns: {l[:200]}")
-        out.append(dict(zip(names, map(cell, cells))))
-    return out
+    """Run SQL in labukDB's Flight server. Each value comes as text (labukDB's SqlResult), so numbers and NULL are read back here."""
+    out = result(c, sql, version)
+    names, rows = plain(out["columnNames"] or []), []
+    for r in out["rows"] or []:
+        if len(r) != len(names):
+            raise Trouble(f"A row has {len(r)} values for {len(names)} columns: {' | '.join(map(str, r))[:200]}")
+        rows.append(dict(zip(names, map(cell, r))))
+    return rows
 
 
 def same(a, b, ordered):

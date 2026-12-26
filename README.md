@@ -27,11 +27,15 @@ Without a folder, only the `sample_*` tables are there and the benchmark is off.
 
 ## How it works
 
-- `server/` is a small Java program that runs labukDB as an Arrow Flight server on 127.0.0.1:9448. It is **read-only**: SQL, a traced
-  run and a memory reading, nothing that writes, merges, compacts or vacuums.
-  `Watch.java` is a Java agent built with [Byte Buddy](https://bytebuddy.net): when labukDB starts, it wraps every method in labukDB's
-  execution package that returns an Arrow table, and records its time, rows, memory and caller. So labukDB needs no change to be drawn
-  as a graph. It is a stopgap until labukDB has its own `EXPLAIN ANALYZE`.
+- The Lab runs **labukDB's own Arrow Flight server**, the jar labukDB ships (`labukdb-server-app/target/labukdb-server-app.jar`),
+  on 127.0.0.1:9448, started with its defaults. Everything the Lab asks goes through labukDB's own actions (`sql`, `memory`), so their
+  answers, their error replies and the address the server listens on are tested too. The Lab only reads: it never writes, merges,
+  compacts or vacuums.
+- `server/` builds only `Watch.java`, a Java agent made with [Byte Buddy](https://bytebuddy.net) and attached to labukDB's server when
+  it starts. It wraps every method in labukDB's execution package that returns an Arrow table, and records its time, rows, memory and
+  caller, so labukDB needs no change to be drawn as a graph. It adds two actions of its own, `lab.trace` and `lab.error` (the class of
+  the exception behind a refused query), and stops labukDB when the Lab exits. It is a stopgap until labukDB has its own
+  `EXPLAIN ANALYZE`.
 - `backend/` is Python (FastAPI) on 127.0.0.1:8330. labukDB and DuckDB read the same Parquet files with the same 512 MB limit.
   SQLite gets its own copy.
 - `frontend/` is the web page (React, Vite).
@@ -42,8 +46,9 @@ Without a folder, only the `sample_*` tables are there and the benchmark is off.
 
 Windows, macOS or Linux (tested on Windows), with Python 3.13 and [uv](https://docs.astral.sh/uv/), Node.js, Java 17 and Maven.
 
-1. In your labukDB checkout: `mvn install -DskipTests -pl labukdb-flight,labukdb-cli -am`
-2. `cd server`, `mvn package`
+1. In your labukDB checkout, next to this one: `mvn install -DskipTests`. It makes the server jar the Lab runs. If your checkout is
+   elsewhere, set `"server_jar"` in `lab.json` (or `LABUKDB_SERVER_JAR`) to that jar.
+2. `cd server`, `mvn package`. This builds the Java agent; it only needs running again when `Watch.java` changes.
 3. `cd backend`, `uv venv --python 3.13 .venv`, `uv pip install -r requirements.txt`
 4. `cd frontend`, `npm install`, `npm run build`
 5. `python start.py`. It opens http://127.0.0.1:8330 when it is ready; Ctrl+C stops it.
@@ -54,6 +59,10 @@ To test labukDB from the command line, the way CI would: `cd backend`, then `.ve
 `.venv/bin/python -m labukdb_lab.test`. It exits with 1 when anything is worse than `tests/baseline.json`. To add a test, add a record
 to a file in `tests/sql`; [docs/TESTING.md](docs/TESTING.md) explains the format, the pass rules and the fuzzer. Take a line out of
 `KNOWN` in `backend/labukdb_lab/lab.py` once labukDB has fixed it.
+
+The Lab also tests each new build by itself: after `mvn install` in labukDB, it restarts labukDB from the new jar, runs the tests and a fuzzing run,
+works out the likely cause of each failure (triage), and writes a report to `data/reports/`. This happens while the web Lab is open,
+or with `python -m labukdb_lab.test --watch` when it is not.
 
 ## Licence
 

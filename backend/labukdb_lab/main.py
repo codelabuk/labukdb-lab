@@ -1,5 +1,6 @@
 """labukDB Lab: local API and web page. Listens on 127.0.0.1 only."""
 import mimetypes
+import threading
 import re
 import sqlite3
 import time
@@ -13,9 +14,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import lab
+from . import lab, watch
 from . import engine as lake
-from .config import UI
+from .config import UI, WATCH
 from .store import init
 
 # Windows can have wrong types in its registry, and browsers refuse scripts served as text.
@@ -24,12 +25,30 @@ for kind, ext in (("text/javascript", ".js"), ("text/javascript", ".mjs"), ("app
 
 jobs = {}
 worker = ThreadPoolExecutor(1)
+stopped = threading.Event()
+
+
+def watching():
+    """Every 20 seconds: is there a new build of labukDB to test? The test runs as a job, one at a time with the rest."""
+    tried = set()
+    while not stopped.wait(20):
+        try:
+            what = watch.due()
+            key = (what, watch.installed(), lab.build())
+            if what and key not in tried and not busy_with("auto"):
+                tried.add(key)  # a run that fails is not tried again for the same build
+                enqueue("auto", lambda report: {"report": watch.run_once(report)["at"]})
+        except Exception as e:  # the watcher must not stop the Lab
+            print(f"watch: {e}")
 
 
 @asynccontextmanager
 async def lifespan(_):
     init()
+    if WATCH:
+        threading.Thread(target=watching, name="watch", daemon=True).start()
     yield
+    stopped.set()
     worker.shutdown(wait=False, cancel_futures=True)
     lake.stop()
 
@@ -46,6 +65,11 @@ class SizeIn(BaseModel):
 class FuzzIn(BaseModel):
     count: int = Field(200, ge=10, le=2000)
     seed: int | None = None
+    save: bool = False  # keep the findings as tests in tests/sql/found.slt
+
+
+class AcceptIn(BaseModel):
+    bench: Literal["10k", "100k", "1m"] | None = "100k"  # None: keep the baseline's benchmark times
 
 
 class QueryIn(BaseModel):
@@ -106,7 +130,16 @@ def lab_bench(body: SizeIn):
 
 @app.post("/api/lab/fuzz")
 def lab_fuzz(body: FuzzIn):
-    return busy_with("fuzz") or enqueue("fuzz", lambda report: {"fuzz": lab.fuzz(body.count, body.seed, report)})
+    def work(report):
+        found = lab.fuzz(body.count, body.seed, report)
+        return {"fuzz": found | ({"saved": lab.save_found(found)} if body.save else {})}
+    return busy_with("fuzz") or enqueue("fuzz", work)
+
+
+@app.post("/api/lab/accept")
+def lab_accept(body: AcceptIn):
+    """Make this build the baseline. The same as `python -m labukdb_lab.test --bench 100k --update-baseline`."""
+    return busy_with("lab") or enqueue("lab", lambda report: {"accept": lab.accept(body.bench, report)})
 
 
 @app.post("/api/lab/query")
